@@ -91,6 +91,12 @@ func (f *fakeBackend) CreateSession(req session.CreateRequest) (session.Session,
 }
 func (f *fakeBackend) OpenSession(id string) (string, error) { return "opened " + id, nil }
 func (f *fakeBackend) EnsureTmux(id string) (string, error)  { return "ensured " + id, nil }
+func (f *fakeBackend) StartFresh(id, agent string) (string, error) {
+	if agent == "live" {
+		return "", errors.New("session is live; park it before starting fresh")
+	}
+	return "fresh " + id + " " + agent, nil
+}
 func (f *fakeBackend) DeleteSession(id string) (string, error) {
 	return "", errors.New("worktree dirty")
 }

@@ -522,8 +522,46 @@ on the connected core. Omit `args` (or send `{}`).
   `{"method":"SetModelExcluded","args":{"agent":"opencode","model":"provider/retired","on":false}}`.
   `on: true` hides the ID. These settings apply across all projects on that core.
 
-**Session lifecycle** — `CreateSession`, `EnsureTmux`, `DeleteSession`,
+**Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below).
+
+`StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
+It validates the agent and refuses a live session, including a live session
+whose pane has changed directory. It starts in the existing worktree, without
+replaying the stored prompt or running worktree-create scripts. The worktree,
+branch, tags, permission policy and display metadata remain intact. Agent
+launch options use defaults; session records do not store model, thinking or
+OpenCode primary-agent selections. OpenCode requires v2's create-or-resume
+session flag; a v1 installation gets an upgrade error before any mutation.
+
+The optional `session.conversation` object is core-owned resume state; clients
+do not interpret or write it. It identifies the new conversation rather than
+using an agent's “continue latest” option. For Codex and Antigravity, which
+assign their own IDs, an exclusion set only establishes whether the history
+changed. It does not establish ownership, even if exactly one new ID exists.
+Native hooks capture the ID from the launched process: Codex supplies
+`session_id` on SessionStart/UserPromptSubmit; Antigravity supplies
+`conversationId` on SessionStart/PreInvocation. The core passes a random
+generation and store/session identifiers in that process's environment.
+The hook atomically checks the generation, agent, workspace and excluded IDs
+before binding; it cannot replace an already-bound ID.
+Codex requires `--no-daemon` support to isolate the launch environment and
+normal user trust of the capture hooks in `/hooks`; no trust is bypassed.
+If hooks are disabled, unsupported or untrusted, ordinary Attach refuses new
+unbound history. The user must resume explicitly in the agent or choose Start
+fresh. Already-pinned IDs still resume explicitly. Unreadable history also fails.
+An unchanged history permits another empty launch with a new generation,
+rejecting late callbacks from the preceding process. Resume state is saved
+before launch; a failed launch cannot select unrelated history on retry.
+A partial tmux creation is cleaned up; cleanup errors are returned too.
+
+StartFresh, EnsureTmux and the other lifecycle mutations share a per-session
+file lock across core processes. Clients call StartFresh once, refresh, then
+attach. An older core's unknown-method error requires an upgrade, never a
+fallback sequence of agent mutation and EnsureTmux. The Mac exposes this
+operation; the iPhone and TUI have no Start fresh control in this change.
+The coordinated implementation plan and shared-contract location are in
+[start-fresh-plan.md](start-fresh-plan.md).
 
 **Files** — `SaveFile` takes `name` and `data` (base64) and answers `path`:
 where the bytes now live on the core's machine, under a name that needs no

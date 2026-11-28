@@ -45,6 +45,11 @@ import (
 // against a real, working ~/.codex/hooks.json).
 func EnsureHooks(home string) (changed bool, err error) {
 	path := filepath.Join(home, ".codex", "hooks.json")
+	unlock, err := atomicfile.Lock(path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 
 	settings := map[string]any{}
 	existing, err := os.ReadFile(path)

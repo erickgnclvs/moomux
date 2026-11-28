@@ -2096,6 +2096,11 @@ func (a *App) SetSessionPrompt(id, prompt string) (session.Session, error) {
 // manual tmux rename-window), it's updated to match; a user's own manual
 // rename is preserved, same as SetSessionStatusTitle.
 func (a *App) RenameSession(id, newName string) (session.Session, error) {
+	unlock, err := a.lockLifecycle(id)
+	if err != nil {
+		return session.Session{}, err
+	}
+	defer unlock()
 	s, ok := a.Store.Get(id)
 	if !ok {
 		return session.Session{}, fmt.Errorf("unknown session %q", id)
@@ -2121,7 +2126,7 @@ func (a *App) RenameSession(id, newName string) (session.Session, error) {
 			return session.Session{}, fmt.Errorf("tmux rename: %w", err)
 		}
 	}
-	s, err := a.Store.Update(id, func(s *session.Session) {
+	s, err = a.Store.Update(id, func(s *session.Session) {
 		s.Name = newName
 		s.TmuxSession = newTmux
 	})
@@ -2137,11 +2142,19 @@ func (a *App) SetSessionAgent(id, agent string, dangerous bool) (session.Session
 	if err := validateAgent(agent); err != nil {
 		return session.Session{}, err
 	}
+	unlock, err := a.lockLifecycle(id)
+	if err != nil {
+		return session.Session{}, err
+	}
+	defer unlock()
 	_, ok := a.Store.Get(id)
 	if !ok {
 		return session.Session{}, fmt.Errorf("unknown session %q", id)
 	}
 	s, err := a.Store.Update(id, func(s *session.Session) {
+		if s.AgentName() != agent {
+			s.Conversation = nil
+		}
 		s.Agent = agent
 		s.Dangerous = dangerous
 	})
@@ -2244,6 +2257,11 @@ func samePath(a, b string) bool {
 // tmux itself (the macOS app's Attach button) must be able to wake a parked
 // session without the core opening an iTerm tab.
 func (a *App) EnsureTmux(id string) (string, error) {
+	unlock, err := a.lockLifecycle(id)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	s, ok := a.Store.Get(id)
 	if !ok {
 		return "", fmt.Errorf("unknown session %q", id)
@@ -2273,6 +2291,16 @@ func (a *App) EnsureTmux(id string) (string, error) {
 		titleName = ""
 	}
 	if !has {
+		if s.Conversation != nil && (s.AgentName() == "codex" || s.AgentName() == "antigravity") {
+			if err := validateFreshExecutable(s.AgentName()); err != nil {
+				return "", err
+			}
+			captureHint, err := prepareConversationCapture(s.AgentName())
+			if err != nil {
+				return "", err
+			}
+			hooksHint = JoinHints(hooksHint, captureHint)
+		}
 		if want := TmuxSessionName(s.ID, s.Name); s.TmuxSession != want {
 			// Lazy migration to the collision-free naming scheme: rename
 			// only while the tmux session is dead and being recreated
@@ -2284,10 +2312,10 @@ func (a *App) EnsureTmux(id string) (string, error) {
 			}
 		}
 		slog.Info("tmux session absent, recreating", "tmux_session", s.TmuxSession, "cwd", s.WorktreePath)
-		// ponytail: session.Session has no stored model/thinking fields, so a
-		// recreated pane always relaunches with the agent's defaults — same
-		// as it always has for everything but the dangerous flag.
-		cmd := buildAgentCmd(s.AgentName(), s.Dangerous, "", "", "")
+		cmd, err := a.conversationCommand(s)
+		if err != nil {
+			return "", err
+		}
 		if err := a.newTmuxSession(s.TmuxSession, s.WorktreePath, s.AgentName(), cmd, a.titleName(s)); err != nil {
 			slog.Error("NewSession failed", "id", id, "tmux_session", s.TmuxSession, "cwd", s.WorktreePath, "err", err)
 			return "", err
@@ -2356,6 +2384,10 @@ func (a *App) TmuxStates() map[string]watcher.State {
 				state = watcher.NeedsInput
 			}
 		}
+		if state == watcher.Unknown && s.Conversation != nil {
+			home, _ := os.UserHomeDir()
+			state = watcher.ConversationState(home, s.WorktreePath, *s.Conversation)
+		}
 		states[s.ID] = state
 	}
 	return states
@@ -2368,6 +2400,11 @@ func (a *App) TmuxStates() map[string]watcher.State {
 // since the tab is on the front end's machine (see main.go's
 // terminalBackend, which `moomux park` also goes through).
 func (a *App) KillTmux(id string) error {
+	unlock, err := a.lockLifecycle(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s, ok := a.Store.Get(id)
 	if !ok {
 		return fmt.Errorf("unknown session %q", id)
@@ -2968,6 +3005,11 @@ func (a *App) branchToKeep(repo string, s session.Session) string {
 // returned hint, when non-empty, is a user-facing message worth surfacing
 // (currently: output printed by worktree-delete userscripts).
 func (a *App) DeleteSession(id string) (string, error) {
+	unlock, err := a.lockLifecycle(id)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	s, ok := a.Store.Get(id)
 	if !ok {
 		return "", fmt.Errorf("unknown session %q", id)

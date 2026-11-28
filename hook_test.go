@@ -1,11 +1,46 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/erickgnclvs/moomux/internal/conversation"
+	"github.com/erickgnclvs/moomux/internal/session"
 )
+
+func TestBindConversationNativePayloads(t *testing.T) {
+	for _, agent := range []string{"codex", "antigravity"} {
+		t.Run(agent, func(t *testing.T) {
+			store := &session.Store{Path: filepath.Join(t.TempDir(), "sessions.json")}
+			s := session.Session{ID: "demo:fresh", Agent: agent, WorktreePath: t.TempDir(),
+				Conversation: &conversation.Reference{Agent: agent, Generation: "this-launch"}}
+			if err := store.Put(s); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MOOMUX_FRESH_STORE", store.Path)
+			t.Setenv("MOOMUX_FRESH_ID", s.ID)
+			t.Setenv("MOOMUX_FRESH_GENERATION", "this-launch")
+			var payload any = map[string]any{"session_id": "native-id", "cwd": s.WorktreePath}
+			if agent == "antigravity" {
+				payload = map[string]any{"conversationId": "native-id", "workspacePaths": []string{s.WorktreePath}}
+			}
+			data, _ := json.Marshal(payload)
+			if err := bindConversationHook(agent, strings.NewReader(string(data))); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Reload(); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := store.Get(s.ID)
+			if got.Conversation.ID != "native-id" {
+				t.Fatalf("native identity was not bound: %+v", got.Conversation)
+			}
+		})
+	}
+}
 
 // A Claude session started before the hooks were removed keeps running
 // them until it restarts: they must succeed, and leave nothing behind.

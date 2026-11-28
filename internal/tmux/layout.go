@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // window uses its own Name, falling back to tmux's numbering when unnamed.
 // agentCmd is sent into the agent leaf (layout.Load guarantees exactly one
 // exists across all windows).
-func (c *Client) NewSessionWithLayout(name, cwd, windowName string, windows []layout.WindowSpec, agent, agentCmd string) error {
+func (c *Client) NewSessionWithLayout(name, cwd, windowName string, windows []layout.WindowSpec, agent, agentCmd string) (err error) {
 	if len(windows) == 0 {
 		return fmt.Errorf("tmux: NewSessionWithLayout requires at least one window")
 	}
@@ -39,6 +40,11 @@ func (c *Client) NewSessionWithLayout(name, cwd, windowName string, windows []la
 	if err := c.newSessionBase(name, cwd, windowNameFor(0)); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, c.KillSession(name))
+		}
+	}()
 	rootPane, err := c.Runner.Run("list-panes", "-t", firstWindow(name), "-F", "#{pane_id}")
 	if err != nil {
 		return err

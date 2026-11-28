@@ -17,6 +17,8 @@ func TestEncodeCwd(t *testing.T) {
 		"/a/b_c/d-e":          "-a-b-c-d-e",
 		"already-hyphenated":  "already-hyphenated",
 		"/wt/proj/feat.work_": "-wt-proj-feat-work-",
+		"/work/it's #fresh":   "-work-it-s--fresh",
+		"/work/日本語🚀":          "-work------",
 	}
 	for in, want := range cases {
 		if got := EncodeCwd(in); got != want {
