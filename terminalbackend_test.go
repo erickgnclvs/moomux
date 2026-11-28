@@ -308,7 +308,7 @@ var wantBackendMethods = []string{
 	"Diff", "EnsureTmux", "InitProjectAndAdd", "KillTmux", "MoveProject",
 	"OpenCodeOptions", "OpenSession", "ReadBaseFile", "RemoveProject", "RenameFolder", "RenameSession", "Review", "SelectWindow",
 	"ReorderFolders", "ReorderSessions", "Sessions",
-	"SetAutoSubmitDefault", "SetAutoTmux", "SetCompactDetail", "SetFolderCollapsed", "SetModelExcluded", "SetProjectCollapsed",
+	"SetAgentExcluded", "SetAutoSubmitDefault", "SetAutoTmux", "SetCompactDetail", "SetFolderCollapsed", "SetModelExcluded", "SetProjectCollapsed",
 	"SetSessionAgent", "SetSessionArchived", "SetSessionFolder", "SetSessionPinned", "SetSessionProtected",
 	"SetSessionPrompt", "SetSessionTags", "SetSortRecentFirst", "SetTerminalPane", "SetTheme",
 	"SuggestedProject", "UpdateProject", "WorktreeStatus",

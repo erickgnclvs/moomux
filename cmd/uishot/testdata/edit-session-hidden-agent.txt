@@ -1,0 +1,104 @@
+=== 40x20 ===
+╭──────────────────────────────────────╮
+│                                      │
+│  Edit session                        │
+│                                      │
+│  project: demo                       │
+│  name:    > feature-auth             │
+│                                      │
+│  agent:  ‹ [claude] ›                │
+│                                      │
+│  dangerous:  [off]                   │
+│                                      │
+│  protected:  [off]                   │
+│                                      │
+│  ✓ claude: hidden from agent         │
+│  pickers                             │
+│  agent used the next time this       │
+│  session's tmux process is created   │
+│  esc cancel  tab/↑↓  enter           │
+│                                      │
+╰──────────────────────────────────────╯
+=== 60x24 ===
+                                                            
+                                                            
+╭──────────────────────────────────────────────────────────╮
+│                                                          │
+│  Edit session                                            │
+│                                                          │
+│  project: demo                                           │
+│  name:    > feature-auth                                 │
+│                                                          │
+│  agent:  [claude]  codex  opencode  antigravity          │
+│                                                          │
+│  dangerous:  [off]                                       │
+│                                                          │
+│  protected:  [off]                                       │
+│                                                          │
+│  ✓ claude: hidden from agent pickers                     │
+│  agent used the next time this session's tmux process    │
+│  is created                                              │
+│  tab fields  ←→ change  enter save  esc cancel           │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+                                                            
+                                                            
+                                                            
+=== 72x24 ===
+                                                                        
+                                                                        
+                                                                        
+╭──────────────────────────────────────────────────────────────────────╮
+│                                                                      │
+│  Edit session                                                        │
+│                                                                      │
+│  project: demo                                                       │
+│  name:    > feature-auth                                             │
+│                                                                      │
+│  agent:  [claude]  codex  opencode  antigravity                      │
+│                                                                      │
+│  dangerous:  [off]                                                   │
+│                                                                      │
+│  protected:  [off]                                                   │
+│                                                                      │
+│  ✓ claude: hidden from agent pickers                                 │
+│  agent used the next time this session's tmux process is created     │
+│  tab fields  ←→ change  enter save  esc cancel                       │
+│                                                                      │
+╰──────────────────────────────────────────────────────────────────────╯
+                                                                        
+                                                                        
+                                                                        
+=== 100x32 ===
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+           ╭────────────────────────────────────────────────────────────────────────────╮           
+           │                                                                            │           
+           │  Edit session                                                              │           
+           │                                                                            │           
+           │  project: demo                                                             │           
+           │  name:    > feature-auth                                                   │           
+           │                                                                            │           
+           │  agent:  [claude]  codex  opencode  antigravity                            │           
+           │                                                                            │           
+           │  dangerous:  [off]                                                         │           
+           │                                                                            │           
+           │  protected:  [off]                                                         │           
+           │                                                                            │           
+           │  ✓ claude: hidden from agent pickers                                       │           
+           │  agent used the next time this session's tmux process is created           │           
+           │  tab fields  ←→ change  enter save  esc cancel                             │           
+           │                                                                            │           
+           ╰────────────────────────────────────────────────────────────────────────────╯           
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    

@@ -11,13 +11,13 @@
 │     compact detail view      [off]   │
 │     terminal pane             [on]   │
 │     hidden models             none   │
+│     hidden agents             none   │
 │     diff tool              not set   │
 │     Agent usage      not available   │
 │                                      │
 │  esc close  enter change             │
 │                                      │
 ╰──────────────────────────────────────╯
-                                        
                                         
 === 60x24 ===
                                                             
@@ -34,13 +34,13 @@
 │     compact detail view                          [off]   │
 │     terminal pane                                 [on]   │
 │     hidden models                                 none   │
+│     hidden agents                                 none   │
 │     diff tool                                  not set   │
 │     Agent usage                          not available   │
 │                                                          │
 │  ↑↓ select  enter/←→ change  esc close                   │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
-                                                            
                                                             
                                                             
                                                             
@@ -59,13 +59,13 @@
 │     compact detail view                                      [off]   │
 │     terminal pane                                             [on]   │
 │     hidden models                                             none   │
+│     hidden agents                                             none   │
 │     diff tool                                              not set   │
 │     Agent usage                                      not available   │
 │                                                                      │
 │  ↑↓ select  enter/←→ change  esc close                               │
 │                                                                      │
 ╰──────────────────────────────────────────────────────────────────────╯
-                                                                        
                                                                         
                                                                         
                                                                         
@@ -88,13 +88,13 @@
            │     compact detail view                                            [off]   │           
            │     terminal pane                                                   [on]   │           
            │     hidden models                                                   none   │           
+           │     hidden agents                                                   none   │           
            │     diff tool                                                    not set   │           
            │     Agent usage                                            not available   │           
            │                                                                            │           
            │  ↑↓ select  enter/←→ change  esc close                                     │           
            │                                                                            │           
            ╰────────────────────────────────────────────────────────────────────────────╯           
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

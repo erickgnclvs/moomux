@@ -89,6 +89,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Both the config and the agent table below can change the lists
 		// an open form indexes into, so its choices are kept by value.
 		sel := m.captureFormSelection()
+		editAgent := m.agentNames()[m.sessionForm.agentIdx]
 		m.applyStreamedCfg(msg.Snap)
 		mergedNote := ""
 		if msg.Snap.Views != nil {
@@ -112,6 +113,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.agentOptions = msg.Snap.Agents
 		}
 		m.restoreFormSelection(sel)
+		m.sessionForm.agentIdx = m.agentNameIndex(editAgent)
+		if m.mode == ModePickerFilter {
+			m.pickerFilterCursor = min(m.pickerFilterCursor, max(len(m.pickerFilterRows())-1, 0))
+		}
 		m.maybeShowWhatsNew(msg.Snap.WhatsNew)
 		m.invalidateSessions()
 		// Re-filter the visible list out of the new snapshot's list right
@@ -600,8 +605,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateProjectPicker(msg)
 		case ModeThemePicker:
 			return m.updateThemePicker(msg)
-		case ModeModelFilter:
-			return m.updateModelFilter(msg)
+		case ModePickerFilter:
+			return m.updatePickerFilter(msg)
 		case ModeMultiView:
 			return m.updateMultiView(msg)
 		case ModeSearch:
@@ -623,7 +628,7 @@ func (m *Model) typingInOverlay(msg tea.KeyMsg) bool {
 	}
 	switch m.mode {
 	case ModeNewForm, ModeNewProject, ModeEditProject, ModeTagForm, ModeFolderForm,
-		ModeEditSession, ModeSearch, ModeModelFilter:
+		ModeEditSession, ModeSearch, ModePickerFilter:
 		return true
 	case ModeSettings:
 		return m.settingsInput.Focused()
@@ -672,8 +677,8 @@ func (m *Model) openNewSessionForm() tea.Cmd {
 		// The agent the last session was created with — global, not per
 		// project. Model and thinking start on "default": those are never
 		// remembered.
-		agentIdx: m.agentNameIndex(config.AgentName(m.cfg.LastAgent)),
-		prompt:   draft,
+		selection: formSelection{agent: m.lastVisibleAgent()},
+		prompt:    draft,
 	}
 	if len(m.projects) > 1 {
 		f.focus = newFormProjFocus
@@ -685,18 +690,17 @@ func (m *Model) openNewSessionForm() tea.Cmd {
 // newFormState is everything the new-session form holds, so a submitted form
 // can be put back exactly as it was if its create fails.
 type newFormState struct {
-	projIdx, agentIdx, modelIdx, thinkingIdx, focus int
-	extraModel                                      string
-	catalog                                         openCodeCatalog
-	name, branch, baseBranch, ticket, pr, prompt    string
-	background, autoSubmit                          bool
+	projIdx, focus                               int
+	selection                                    formSelection
+	catalog                                      openCodeCatalog
+	name, branch, baseBranch, ticket, pr, prompt string
+	background, autoSubmit                       bool
 }
 
 func (m *Model) newFormSnapshot() newFormState {
 	return newFormState{
-		projIdx: m.newFormProjIdx, agentIdx: m.newFormAgentIdx,
-		modelIdx: m.newFormModelIdx, thinkingIdx: m.newFormThinkingIdx, focus: m.newFormFocus,
-		extraModel: m.newFormExtraModel, catalog: m.openCodeCatalog,
+		projIdx: m.newFormProjIdx, focus: m.newFormFocus,
+		selection: m.captureFormSelection(), catalog: m.openCodeCatalog,
 		name: m.nameInput.Value(), branch: m.branchInput.Value(), baseBranch: m.baseBranchInput.Value(),
 		ticket: m.ticketInput.Value(), pr: m.prInput.Value(), prompt: m.promptInput.Value(),
 		background: m.newFormOpenInBackground, autoSubmit: m.newFormAutoSubmit,
@@ -713,13 +717,13 @@ func (m *Model) setNewForm(f newFormState) {
 	}
 	m.mode = ModeNewForm
 	m.newFormErr = ""
-	m.newFormProjIdx, m.newFormAgentIdx = f.projIdx, f.agentIdx
-	m.newFormModelIdx, m.newFormThinkingIdx = f.modelIdx, f.thinkingIdx
+	m.newFormProjIdx = f.projIdx
 	m.newFormFocus = f.focus
-	m.newFormExtraModel = f.extraModel
+	m.newFormExtraModel = ""
 	m.openCodeRequest++
 	m.openCodeCatalog = f.catalog
 	m.openCodeCatalog.loading = false
+	m.restoreFormSelection(f.selection)
 	m.nameInput.SetValue(f.name)
 	m.branchInput.SetValue(f.branch)
 	m.baseBranchInput.SetValue(f.baseBranch)
@@ -1511,11 +1515,16 @@ func (m *Model) updateNewForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.newFormFocus == newFormAgentFocus {
+			agent := m.agentNames()[m.newFormAgentIdx]
+			step := 1
 			if key.Matches(msg, m.keys.Left) {
-				m.newFormAgentIdx = (m.newFormAgentIdx - 1 + len(m.agentNames())) % len(m.agentNames())
-			} else {
-				m.newFormAgentIdx = (m.newFormAgentIdx + 1) % len(m.agentNames())
+				step = -1
 			}
+			next := m.cycleAgent(agent, step)
+			if next == m.newFormAgentIdx {
+				return m, nil
+			}
+			m.newFormAgentIdx = next
 			m.newFormModelIdx = 0
 			m.newFormExtraModel = ""
 			m.openCodeCatalog.agentIdx = 0
@@ -1867,10 +1876,11 @@ func (m *Model) updateEditSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Left), key.Matches(msg, m.keys.Right):
 		switch m.sessionForm.focus {
 		case sessionFormAgentFocus:
+			agent := m.agentNames()[m.sessionForm.agentIdx]
 			if key.Matches(msg, m.keys.Left) {
-				m.sessionForm.agentIdx = (m.sessionForm.agentIdx - 1 + len(m.agentNames())) % len(m.agentNames())
+				m.sessionForm.agentIdx = m.cycleAgent(agent, -1)
 			} else {
-				m.sessionForm.agentIdx = (m.sessionForm.agentIdx + 1) % len(m.agentNames())
+				m.sessionForm.agentIdx = m.cycleAgent(agent, 1)
 			}
 		case sessionFormDangerousFocus:
 			m.sessionForm.dangerous = !m.sessionForm.dangerous

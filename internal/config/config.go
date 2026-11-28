@@ -149,6 +149,20 @@ func (p Project) IsPlain() bool { return p.Kind == "plain" }
 // name so the same project always gets the same glyph.
 var ProjectEmojiPalette = []string{"🐙", "🦊", "🚀", "🔥", "🌊", "🍀", "⚡", "🎯", "🐝", "🦉", "🐄"}
 
+// AgentExcluded reports whether agent is on ExcludedAgents.
+func (c *Config) AgentExcluded(agent string) bool {
+	return slices.Contains(c.ExcludedAgents, agent)
+}
+
+// SetAgentExcluded replaces the list so callers can roll back a failed save.
+func (c *Config) SetAgentExcluded(agent string, excluded bool) {
+	next := slices.DeleteFunc(slices.Clone(c.ExcludedAgents), func(name string) bool { return name == agent })
+	if excluded {
+		next = append(next, agent)
+	}
+	c.ExcludedAgents = next
+}
+
 // ModelExcluded reports whether agent's model id is on ExcludedModels.
 func (c *Config) ModelExcluded(agent, id string) bool {
 	return slices.Contains(c.ExcludedModels[agent], id)
@@ -297,6 +311,8 @@ type Config struct {
 	// the zero value keeps the split everyone had before it existed. A
 	// worktree's .moomux-panes.toml still wins.
 	NoTerminalPane bool `toml:"no_terminal_pane,omitempty" json:"no_terminal_pane,omitempty"`
+	// ExcludedAgents lists the agent names left out of pickers.
+	ExcludedAgents []string `toml:"excluded_agents,omitempty" json:"excluded_agents,omitempty"`
 	// ExcludedModels lists, per agent, the model IDs model pickers leave
 	// out. A model named elsewhere (`moomux spawn -model`) still runs.
 	ExcludedModels map[string][]string `toml:"excluded_models,omitempty" json:"excluded_models,omitempty"`
@@ -335,6 +351,7 @@ func (c Config) Clone() Config {
 	c.Projects = maps.Clone(c.Projects)
 	c.Order = slices.Clone(c.Order)
 	c.Folders = maps.Clone(c.Folders)
+	c.ExcludedAgents = slices.Clone(c.ExcludedAgents)
 	return c
 }
 

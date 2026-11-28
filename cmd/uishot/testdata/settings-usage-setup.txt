@@ -1,13 +1,13 @@
 === 40x20 ===
 ╭──────────────────────────────────────╮
 │                                      │
-│     sort mode    manual (shift+↑↓)   │
 │     theme & appear… default / auto   │
 │     auto-tmux                [off]   │
 │     auto-submit default      [off]   │
 │     compact detail view      [off]   │
 │     terminal pane             [on]   │
 │     hidden models             none   │
+│     hidden agents             none   │
 │     diff tool              not set   │
 │   ▸ Agent usage         not set up   │
 │                                      │
@@ -32,6 +32,7 @@
 │     compact detail view                          [off]   │
 │     terminal pane                                 [on]   │
 │     hidden models                                 none   │
+│     hidden agents                                 none   │
 │     diff tool                                  not set   │
 │   ▸ Agent usage                             not set up   │
 │                                                          │
@@ -42,7 +43,6 @@
 │  ↑↓ select  enter/←→ change  esc close                   │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
-                                                            
                                                             
 === 72x24 ===
                                                                         
@@ -57,6 +57,7 @@
 │     compact detail view                                      [off]   │
 │     terminal pane                                             [on]   │
 │     hidden models                                             none   │
+│     hidden agents                                             none   │
 │     diff tool                                              not set   │
 │   ▸ Agent usage                                         not set up   │
 │                                                                      │
@@ -67,7 +68,6 @@
 │  ↑↓ select  enter/←→ change  esc close                               │
 │                                                                      │
 ╰──────────────────────────────────────────────────────────────────────╯
-                                                                        
                                                                         
 === 100x32 ===
                                                                                                     
@@ -86,6 +86,7 @@
            │     compact detail view                                            [off]   │           
            │     terminal pane                                                   [on]   │           
            │     hidden models                                                   none   │           
+           │     hidden agents                                                   none   │           
            │     diff tool                                                    not set   │           
            │   ▸ Agent usage                                               not set up   │           
            │                                                                            │           
@@ -96,7 +97,6 @@
            │  ↑↓ select  enter/←→ change  esc close                                     │           
            │                                                                            │           
            ╰────────────────────────────────────────────────────────────────────────────╯           
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

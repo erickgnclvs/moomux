@@ -1,0 +1,104 @@
+=== 40x20 ===
+                                        
+                                        
+                                        
+╭──────────────────────────────────────╮
+│                                      │
+│  AGENTS SHOWN IN PICKERS             │
+│                                      │
+│     claude                    [on]   │
+│   ▸ codex                    [off]   │
+│     opencode                  [on]   │
+│     antigravity               [on]   │
+│                                      │
+│  ✓ codex: hidden from agent pickers  │
+│  esc back  enter toggle              │
+│                                      │
+╰──────────────────────────────────────╯
+                                        
+                                        
+                                        
+                                        
+=== 60x24 ===
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+╭──────────────────────────────────────────────────────────╮
+│                                                          │
+│  AGENTS SHOWN IN PICKERS                                 │
+│                                                          │
+│     claude                                        [on]   │
+│   ▸ codex                                        [off]   │
+│     opencode                                      [on]   │
+│     antigravity                                   [on]   │
+│                                                          │
+│  ✓ codex: hidden from agent pickers                      │
+│  ↑↓ select  enter/←→ show or hide  esc back              │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+=== 72x24 ===
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+╭──────────────────────────────────────────────────────────────────────╮
+│                                                                      │
+│  AGENTS SHOWN IN PICKERS                                             │
+│                                                                      │
+│     claude                                                    [on]   │
+│   ▸ codex                                                    [off]   │
+│     opencode                                                  [on]   │
+│     antigravity                                               [on]   │
+│                                                                      │
+│  ✓ codex: hidden from agent pickers                                  │
+│  ↑↓ select  enter/←→ show or hide  esc back                          │
+│                                                                      │
+╰──────────────────────────────────────────────────────────────────────╯
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+=== 100x32 ===
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+           ╭────────────────────────────────────────────────────────────────────────────╮           
+           │                                                                            │           
+           │  AGENTS SHOWN IN PICKERS                                                   │           
+           │                                                                            │           
+           │     claude                                                          [on]   │           
+           │   ▸ codex                                                          [off]   │           
+           │     opencode                                                        [on]   │           
+           │     antigravity                                                     [on]   │           
+           │                                                                            │           
+           │  ✓ codex: hidden from agent pickers                                        │           
+           │  ↑↓ select  enter/←→ show or hide  esc back                                │           
+           │                                                                            │           
+           ╰────────────────────────────────────────────────────────────────────────────╯           
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    

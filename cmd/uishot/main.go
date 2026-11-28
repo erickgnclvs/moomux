@@ -199,17 +199,21 @@ var screens = map[string][]string{
 	"project-picker-emptied": {"/", "d", "y"},
 	"settings":               {"s"},
 	// settings-usage-setup is the settings screen on a machine without
-	// agent-usage, cursor on the Claude usage row (index 8, the last; "up"
+	// agent-usage, cursor on the Claude usage row (the last; "up"
 	// wraps to it) so its install commands show under the list.
 	"settings-usage-setup": {"s", "up"},
-	// Diff tool is the settings screen's row at index 7: seven "down"s
+	// Diff tool is the settings screen's row at index 8: eight "down"s
 	// from sort mode, then enter opens its inline text editor.
-	"settings-difftool": append(append([]string{"s"}, keys("down", 7)...), "enter"),
+	"settings-difftool": append(append([]string{"s"}, keys("down", 8)...), "enter"),
 	// Hidden models is row 6; enter opens its list of every served model.
 	"settings-hidden-models": append(append([]string{"s"}, keys("down", 6)...), "enter"),
 	// The same list after hiding the second model (Opus): its toggle reads
 	// off and the flash says so.
 	"settings-hidden-models-toggled": append(append([]string{"s"}, keys("down", 6)...), "enter", "down", "enter"),
+	"settings-hidden-agents":         append(append([]string{"s"}, keys("down", 7)...), "enter", "down", "enter"),
+	"new-session-agent-filtered":     append(append([]string{"s"}, keys("down", 7)...), append([]string{"enter", "down", "enter", "esc", "esc", "n"}, keys("tab", 8)...)...),
+	// The first session uses Claude. It stays selected when Claude is hidden.
+	"edit-session-hidden-agent": append(append([]string{"s"}, keys("down", 7)...), "enter", "enter", "esc", "esc", "e", "tab"),
 	// Theme is the settings screen's second row (index 1): one "down" from
 	// sort mode, then enter drills into the existing theme picker.
 	"theme-picker": {"s", "down", "enter"},
@@ -481,6 +485,11 @@ func (f *fakeBackend) SetModelExcluded(agent, id string, excluded bool) error {
 	if f.cfg != nil {
 		f.cfg.SetModelExcluded(agent, id, excluded)
 	}
+	return nil
+}
+
+func (f *fakeBackend) SetAgentExcluded(agent string, excluded bool) error {
+	f.cfg.SetAgentExcluded(agent, excluded)
 	return nil
 }
 

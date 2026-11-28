@@ -1,0 +1,104 @@
+=== 40x20 ===
+╭──────────────────────────────────────╮
+│                                      │
+│  > ticket url (optional)             │
+│                                      │
+│  > PR url (optional)                 │
+│                                      │
+│  agent:  ‹ [claude] ›                │
+│                                      │
+│  model:  ‹ [default] ›               │
+│                                      │
+│  open in background:  [off]          │
+│                                      │
+│  auto-submit:  [off]                 │
+│                                      │
+│  ✓ codex: hidden from agent pickers  │
+│  which agent CLI runs in the         │
+│  session's pane — ←→ to choose;      │
+│  esc cancel  tab/↑↓  enter           │
+│                                      │
+╰──────────────────────────────────────╯
+=== 60x24 ===
+╭──────────────────────────────────────────────────────────╮
+│                                                          │
+│  > existing branch (optional)                            │
+│                                                          │
+│  > base branch (optional, defaults to pr…                │
+│                                                          │
+│  > ticket url (optional)                                 │
+│                                                          │
+│  > PR url (optional)                                     │
+│                                                          │
+│  agent:  [claude]  opencode  antigravity                 │
+│                                                          │
+│  model:  [default]  Sonnet  Opus  Fable                  │
+│                                                          │
+│  open in background:  [off]                              │
+│                                                          │
+│  auto-submit:  [off]                                     │
+│                                                          │
+│  ✓ codex: hidden from agent pickers                      │
+│  which agent CLI runs in the session's pane — ←→ to      │
+│  choose; remembered for the next session                 │
+│  tab/↑↓ fields  ←→ choose  enter  esc cancel             │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+=== 72x24 ===
+╭──────────────────────────────────────────────────────────────────────╮
+│                                                                      │
+│  > existing branch (optional)                                        │
+│                                                                      │
+│  > base branch (optional, defaults to pr…                            │
+│                                                                      │
+│  > ticket url (optional)                                             │
+│                                                                      │
+│  > PR url (optional)                                                 │
+│                                                                      │
+│  agent:  [claude]  opencode  antigravity                             │
+│                                                                      │
+│  model:  [default]  Sonnet  Opus  Fable                              │
+│                                                                      │
+│  open in background:  [off]                                          │
+│                                                                      │
+│  auto-submit:  [off]                                                 │
+│                                                                      │
+│  ✓ codex: hidden from agent pickers                                  │
+│  which agent CLI runs in the session's pane — ←→ to choose;          │
+│  remembered for the next session                                     │
+│  tab/↑↓ fields  ←→ choose  enter  esc cancel                         │
+│                                                                      │
+╰──────────────────────────────────────────────────────────────────────╯
+=== 100x32 ===
+           ╭────────────────────────────────────────────────────────────────────────────╮           
+           │                                                                            │           
+           │  >                                                                         │           
+           │  >                                                                         │           
+           │  >                                                                         │           
+           │                                                                            │           
+           │  thinking:  [default]  low  medium  high  xhigh  max                       │           
+           │                                                                            │           
+           │  > session name (optional)                                                 │           
+           │                                                                            │           
+           │  > existing branch (optional)                                              │           
+           │                                                                            │           
+           │  > base branch (optional, defaults to pr…                                  │           
+           │                                                                            │           
+           │  > ticket url (optional)                                                   │           
+           │                                                                            │           
+           │  > PR url (optional)                                                       │           
+           │                                                                            │           
+           │  agent:  [claude]  opencode  antigravity                                   │           
+           │                                                                            │           
+           │  model:  [default]  Sonnet  Opus  Fable                                    │           
+           │                                                                            │           
+           │  open in background:  [off]                                                │           
+           │                                                                            │           
+           │  auto-submit:  [off]                                                       │           
+           │                                                                            │           
+           │  ✓ codex: hidden from agent pickers                                        │           
+           │  which agent CLI runs in the session's pane — ←→ to choose; remembered     │           
+           │  for the next session                                                      │           
+           │  tab/↑↓ fields  ←→ choose  enter  esc cancel                               │           
+           │                                                                            │           
+           ╰────────────────────────────────────────────────────────────────────────────╯           

@@ -11,13 +11,13 @@
 │     compact detail view      [off]   │
 │     terminal pane             [on]   │
 │     hidden models             none   │
+│     hidden agents             none   │
 │   ▸ diff tool       > diffier        │
 │     Agent usage      not available   │
 │                                      │
 │  enter save  esc cancel              │
 │                                      │
 ╰──────────────────────────────────────╯
-                                        
                                         
 === 60x24 ===
                                                             
@@ -34,13 +34,13 @@
 │     compact detail view                          [off]   │
 │     terminal pane                                 [on]   │
 │     hidden models                                 none   │
+│     hidden agents                                 none   │
 │   ▸ diff tool       > diffier                            │
 │     Agent usage                          not available   │
 │                                                          │
 │  enter save  esc cancel                                  │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
-                                                            
                                                             
                                                             
                                                             
@@ -59,13 +59,13 @@
 │     compact detail view                                      [off]   │
 │     terminal pane                                             [on]   │
 │     hidden models                                             none   │
+│     hidden agents                                             none   │
 │   ▸ diff tool       > diffier                                        │
 │     Agent usage                                      not available   │
 │                                                                      │
 │  enter save  esc cancel                                              │
 │                                                                      │
 ╰──────────────────────────────────────────────────────────────────────╯
-                                                                        
                                                                         
                                                                         
                                                                         
@@ -88,13 +88,13 @@
            │     compact detail view                                            [off]   │           
            │     terminal pane                                                   [on]   │           
            │     hidden models                                                   none   │           
+           │     hidden agents                                                   none   │           
            │   ▸ diff tool           > diffier                                          │           
            │     Agent usage                                            not available   │           
            │                                                                            │           
            │  enter save  esc cancel                                                    │           
            │                                                                            │           
            ╰────────────────────────────────────────────────────────────────────────────╯           
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

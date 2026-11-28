@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -312,8 +313,10 @@ func (m *Model) renderNewFormProjectSelector() string {
 }
 
 func (m *Model) renderNewFormAgentSelector() string {
+	agent := m.agentNames()[m.newFormAgentIdx]
+	choices := m.pickerAgents(agent)
 	return renderSelector(
-		m.agentNames(), m.newFormAgentIdx, m.newFormFocus == newFormAgentFocus,
+		choices, slices.Index(choices, agent), m.newFormFocus == newFormAgentFocus,
 		m.overlayWidth(formHintWidth)-lipgloss.Width("agent:  "),
 	)
 }
@@ -408,8 +411,10 @@ func (m *Model) renderEditSession() string {
 }
 
 func (m *Model) renderSessionAgentSelector() string {
+	agent := m.agentNames()[m.sessionForm.agentIdx]
+	choices := m.pickerAgents(agent)
 	return renderSelector(
-		m.agentNames(), m.sessionForm.agentIdx,
+		choices, slices.Index(choices, agent),
 		m.sessionForm.focus == sessionFormAgentFocus,
 		m.overlayWidth(formHintWidth)-lipgloss.Width("agent:  "),
 	)

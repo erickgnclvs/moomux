@@ -138,6 +138,17 @@ var settingsRows = []settingsRow{
 		},
 	},
 	{
+		label: "hidden agents",
+		kind:  settingsRowDrill,
+		open:  (*Model).openAgentFilter,
+		renderValue: func(m *Model) string {
+			if n := m.hiddenAgentCount(); n > 0 {
+				return fmt.Sprintf("%d hidden", n)
+			}
+			return "none"
+		},
+	},
+	{
 		label: "diff tool",
 		kind:  settingsRowText,
 		renderValue: func(m *Model) string {

@@ -859,6 +859,8 @@ func (s *Server) dispatch(method string, a Args) (Result, error) {
 		return s.mutResult(b.SetTerminalPane(a.On))
 	case "SetModelExcluded":
 		return s.mutResult(b.SetModelExcluded(a.Agent, a.Model, a.On))
+	case "SetAgentExcluded":
+		return s.mutResult(b.SetAgentExcluded(a.Agent, a.On))
 	}
 	return Result{}, fmt.Errorf("unknown method %q", method)
 }
