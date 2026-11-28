@@ -352,10 +352,15 @@ func (c *Client) newSessionBase(name, cwd, windowName string) error {
 // side-by-side panes: a left pane (~2/3 width) running `cmd`, and a right
 // pane (~1/3 width) left as a plain interactive shell.
 // If cmd is empty, no command is sent to the left pane.
-func (c *Client) NewSession(name, cwd, agent, cmd, windowName string) error {
+func (c *Client) NewSession(name, cwd, agent, cmd, windowName string) (err error) {
 	if err := c.newSessionBase(name, cwd, windowName); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, c.KillSession(name))
+		}
+	}()
 	// Capture the original (left) pane's stable pane_id before splitting.
 	// We can't assume its index is 0: a user's tmux.conf may set
 	// pane-base-index to 1 (as this README itself recommends), which would

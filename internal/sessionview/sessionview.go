@@ -521,6 +521,11 @@ func (w *Watcher) stateOf(s session.Session) watcher.State {
 	if st != watcher.Unknown {
 		return st
 	}
+	if s.Conversation != nil {
+		// Path-keyed logs can belong to the conversation StartFresh replaced.
+		// The core supplies identity-scoped state for these sessions.
+		return watcher.Unknown
+	}
 	if st, ok := w.states[s.WorktreePath]; ok {
 		return st
 	}

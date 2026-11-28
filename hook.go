@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/erickgnclvs/moomux/internal/codexhook"
+	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/tmux"
 )
 
@@ -20,6 +21,9 @@ type hookPayload struct {
 // marker mechanism without the others — or main.go's dispatch — needing to
 // change.
 func runHook(args []string) error {
+	if len(args) == 2 && args[1] == "bind" && (args[0] == "codex" || args[0] == "antigravity") {
+		return bindConversationHook(args[0], os.Stdin)
+	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "opencode" && args[1] == "launch-model" {
 		var agent string
 		if len(args) == 4 {
@@ -50,6 +54,28 @@ func runHook(args []string) error {
 	default:
 		return fmt.Errorf("unsupported agent %q", agent)
 	}
+}
+
+func bindConversationHook(agent string, input io.Reader) error {
+	storePath, id, generation := os.Getenv("MOOMUX_FRESH_STORE"), os.Getenv("MOOMUX_FRESH_ID"), os.Getenv("MOOMUX_FRESH_GENERATION")
+	if storePath == "" || id == "" || generation == "" {
+		return nil // An ordinary agent outside a moomux fresh launch.
+	}
+	var payload struct {
+		SessionID      string   `json:"session_id"`
+		CWD            string   `json:"cwd"`
+		ConversationID string   `json:"conversationId"`
+		WorkspacePaths []string `json:"workspacePaths"`
+	}
+	if err := json.NewDecoder(io.LimitReader(input, 1<<20)).Decode(&payload); err != nil {
+		return fmt.Errorf("decode conversation hook: %w", err)
+	}
+	identity, paths := payload.SessionID, []string{payload.CWD}
+	if agent == "antigravity" {
+		identity, paths = payload.ConversationID, payload.WorkspacePaths
+	}
+	store := &session.Store{Path: storePath}
+	return store.BindConversation(id, agent, generation, identity, paths)
 }
 
 func readHookPayload(stdin io.Reader) (hookPayload, error) {

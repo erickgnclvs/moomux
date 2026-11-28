@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/erickgnclvs/moomux/internal/atomicfile"
+	"github.com/erickgnclvs/moomux/internal/conversation"
 )
 
 type Session struct {
@@ -39,6 +40,9 @@ type Session struct {
 	BaseBranch   string    `json:"base_branch,omitempty"` // the branch Branch was cut from, when NewBranch; empty for a resumed branch or a no-worktree project, where there is none to diff against
 	Prompt       string    `json:"prompt,omitempty"`      // first prompt typed into the agent at creation time, captured directly rather than relying on the agent's own log
 	Folder       string    `json:"folder,omitempty"`      // name of a collapsible group (config.Config.Folders) this session is filed under; the namespace is global, not scoped to this session's project, so the same name groups sessions across projects; "" = top-level
+
+	// Identity established by StartFresh; nil preserves legacy launch behavior.
+	Conversation *conversation.Reference `json:"conversation,omitempty"`
 }
 
 // CreateRequest is everything one "new session" action carries.

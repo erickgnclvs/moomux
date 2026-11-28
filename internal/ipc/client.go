@@ -307,6 +307,11 @@ func (c *Client) EnsureTmux(id string) (string, error) {
 	return r.Hint, err
 }
 
+func (c *Client) StartFresh(id, agent string) (string, error) {
+	r, err := c.call("StartFresh", Args{ID: id, Agent: agent})
+	return r.Hint, err
+}
+
 func (c *Client) DeleteSession(id string) (string, error) {
 	r, err := c.call("DeleteSession", Args{ID: id})
 	return r.Hint, err

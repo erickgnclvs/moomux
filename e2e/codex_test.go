@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +23,29 @@ func (s codexTestServer) Run(args ...string) (string, error) {
 	args = append([]string{"-u", "-L", string(s), "-f", "/dev/null"}, args...)
 	out, err := exec.Command("tmux", args...).CombinedOutput()
 	return string(out), err
+}
+
+// Stop only the private server this test created, after checking its pid.
+func (s codexTestServer) cleanup(t *testing.T) {
+	t.Helper()
+	out, err := s.Run("display-message", "-p", "-t", "=test", "#{pid}")
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || parseErr != nil || pid <= 0 {
+		t.Fatalf("read private tmux pid: %q %v %v", out, err, parseErr)
+	}
+	t.Cleanup(func() {
+		if _, err := s.Run("list-sessions"); err != nil {
+			return // Already stopped.
+		}
+		out, err := s.Run("display-message", "-p", "-t", "=test", "#{pid}")
+		if err != nil || strings.TrimSpace(out) != strconv.Itoa(pid) {
+			t.Error("private tmux server changed; refusing to stop it")
+			return
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+			t.Errorf("stop private tmux: %v", err)
+		}
+	})
 }
 
 func TestSessionStatesWithoutUTF8Locale(t *testing.T) {
@@ -39,7 +64,7 @@ func TestSessionStatesWithoutUTF8Locale(t *testing.T) {
 	if out, err := server.Run("new-session", "-d", "-s", "test", "sleep 120"); err != nil {
 		t.Fatalf("start tmux: %v %s", err, out)
 	}
-	t.Cleanup(func() { _, _ = server.Run("kill-server") })
+	server.cleanup(t)
 	c := &tmux.Client{Runner: server}
 	got := c.SessionStates()
 	if state, live := got["test"]; !live || state != "" || len(got) != 1 {
@@ -64,7 +89,7 @@ func TestCodexPaneReportsOnlyDisplayedState(t *testing.T) {
 		t.Fatalf("build observer: %v %s", err, out)
 	}
 	run("new-session", "-d", "-s", "test", "sleep 120")
-	t.Cleanup(func() { _, _ = server.Run("kill-server") })
+	server.cleanup(t)
 	pane := run("display-message", "-p", "#{pane_id}")
 	run("set-option", "-p", "-t", pane, "@moomux_agent_pane", "1")
 	run("split-window", "sleep 120")

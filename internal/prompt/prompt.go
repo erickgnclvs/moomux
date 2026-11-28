@@ -55,11 +55,22 @@ func sqlQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// EncodeCwd mirrors Claude Code's project-dir encoding: '/', '.', and '_'
-// all become '-'. Existing hyphens are preserved.
+// EncodeCwd mirrors Claude Code's project-dir encoding: every non-ASCII
+// alphanumeric UTF-16 code unit becomes '-'.
 func EncodeCwd(p string) string {
-	r := strings.NewReplacer("/", "-", ".", "-", "_", "-")
-	return r.Replace(p)
+	var encoded strings.Builder
+	for _, r := range p {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			encoded.WriteRune(r)
+		} else {
+			encoded.WriteByte('-')
+			if r > 0xffff {
+				// JavaScript's non-Unicode regexp replaces both surrogates.
+				encoded.WriteByte('-')
+			}
+		}
+	}
+	return encoded.String()
 }
 
 type entry struct {
