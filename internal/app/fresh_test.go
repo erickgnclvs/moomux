@@ -40,7 +40,9 @@ func freshFixture(t *testing.T) (*App, *fakeTmuxRunner, session.Session) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	s := session.Session{
 		ID: "demo:feat", Project: "demo", Name: "feat", Branch: "feat",
-		WorktreePath: t.TempDir(), CreatedAt: time.Now().Add(-time.Hour).Round(0),
+		// JSON reload normalizes UTC timestamps; keep DeepEqual independent of
+		// whether the host's time.Local also happens to represent UTC.
+		WorktreePath: t.TempDir(), CreatedAt: time.Now().Add(-time.Hour).UTC(),
 		Agent: "claude", Dangerous: true, Prompt: "ORIGINAL TASK MUST NOT BE REPLAYED",
 		Ticket: "https://example.test/123", PR: "https://example.test/pr/456",
 		Pinned: true, Protected: true, Archived: true, Folder: "keep",
