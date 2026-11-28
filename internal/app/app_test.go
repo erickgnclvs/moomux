@@ -4709,6 +4709,84 @@ func TestOpenCodeModelsRunsInSelectedRepo(t *testing.T) {
 	}
 }
 
+func TestOpenCodeModelCatalog(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	const shim = `#!/bin/sh
+case "$1" in
+--version) echo 'opencode v2.4.2';;
+service) echo false;;
+models) cat model-ids;;
+api)
+  case "$3" in
+    /api/model\?*) cat model-data;;
+    *) exit 1;;
+  esac;;
+*) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	project := func(name, ids, data string) config.Project {
+		t.Helper()
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for file, text := range map[string]string{"model-ids": ids, "model-data": data} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return config.Project{Repo: dir, Kind: "plain"}
+	}
+	alpha := project("alpha", "p/shared\np/z\np/disabled\n",
+		`{"data":[{"providerID":"p","id":"shared","enabled":true},{"providerID":"p","id":"z","enabled":true},{"providerID":"p","id":"disabled","enabled":false}]}`)
+	beta := project("beta", "p/a\np/shared\n",
+		`{"data":[{"providerID":"p","id":"a","enabled":true},{"providerID":"p","id":"shared","enabled":true}]}`)
+	empty := project("empty", "", `{"data":[]}`)
+	broken := project("broken", "", `{"error":"no model list"}`)
+	missing := config.Project{Repo: filepath.Join(root, "missing")}
+
+	for _, tc := range []struct {
+		name     string
+		projects map[string]config.Project
+		status   config.OpenCodeCatalogStatus
+		models   []string
+	}{
+		{"union", map[string]config.Project{"alpha": alpha, "beta": beta}, config.OpenCodeCatalogComplete, []string{"p/a", "p/shared", "p/z"}},
+		{"partial", map[string]config.Project{"alpha": alpha, "beta": beta, "broken": broken, "missing": missing}, config.OpenCodeCatalogPartial, []string{"p/a", "p/shared", "p/z"}},
+		{"partial empty", map[string]config.Project{"empty": empty, "broken": broken}, config.OpenCodeCatalogPartial, nil},
+		{"unavailable", map[string]config.Project{"broken": broken, "missing": missing}, config.OpenCodeCatalogUnavailable, nil},
+		{"empty", map[string]config.Project{"empty": empty}, config.OpenCodeCatalogComplete, nil},
+		{"no projects", nil, config.OpenCodeCatalogComplete, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, _ := newTestApp(t, tc.projects)
+			for _, id := range []string{"p/retired", "p/shared"} {
+				if err := a.SetModelExcluded("opencode", id, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := a.OpenCodeModelCatalog(); got.Status != tc.status || got.Models == nil || !slices.Equal(got.Models, tc.models) {
+				t.Fatalf("catalog = %+v, want %s %v (non-nil models)", got, tc.status, tc.models)
+			}
+			cfg := a.ConfigSnapshot()
+			if !cfg.ModelExcluded("opencode", "p/retired") {
+				t.Fatal("undiscovered exclusion is missing from config")
+			}
+			if err := a.SetModelExcluded("opencode", "p/retired", false); err != nil {
+				t.Fatal(err)
+			}
+			cfg = a.ConfigSnapshot()
+			if cfg.ModelExcluded("opencode", "p/retired") || !cfg.ModelExcluded("opencode", "p/shared") {
+				t.Fatalf("exclusions after restoring retired model = %v", cfg.ExcludedModels)
+			}
+		})
+	}
+}
+
 func (a *App) createSession(project, name, agent, existingBranch, ticket string, openTerminal bool, dangerous *bool, baseBranch, model, thinking string) (session.Session, string, error) {
 	return a.createNamedSession(session.CreateRequest{Project: project, Agent: agent, Branch: existingBranch, Ticket: ticket, OpenTerminal: openTerminal, Dangerous: dangerous, BaseBranch: baseBranch, Model: model, Thinking: thinking}, name)
 }

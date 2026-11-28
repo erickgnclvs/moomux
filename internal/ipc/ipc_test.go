@@ -605,6 +605,39 @@ func TestUnknownMethod(t *testing.T) {
 	}
 }
 
+func TestOpenCodeModelCatalogWire(t *testing.T) {
+	for _, tc := range []struct {
+		catalog config.OpenCodeModelCatalog
+		want    string
+	}{
+		{config.OpenCodeModelCatalog{Models: []string{"p/model"}, Status: config.OpenCodeCatalogPartial},
+			`{"result":{"opencode_catalog":{"models":["p/model"],"status":"partial"}}}`},
+		{config.OpenCodeModelCatalog{Models: []string{}, Status: config.OpenCodeCatalogComplete},
+			`{"result":{"opencode_catalog":{"models":[],"status":"complete"}}}`},
+		{config.OpenCodeModelCatalog{Models: []string{}, Status: config.OpenCodeCatalogUnavailable},
+			`{"result":{"opencode_catalog":{"models":[],"status":"unavailable"}}}`},
+	} {
+		t.Run(string(tc.catalog.Status), func(t *testing.T) {
+			c, _ := serve(t, &Server{OpenCodeModelCatalog: func() config.OpenCodeModelCatalog { return tc.catalog }})
+			conn, err := c.dial()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fmt.Fprint(conn, `{"method":"OpenCodeModelCatalog"}`); err != nil {
+				t.Fatal(err)
+			}
+			got, err := bufio.NewReader(conn).ReadString('\n')
+			if err != nil || got != tc.want+"\n" {
+				t.Fatalf("response = %q, %v; want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // TestSentinelErrorSurvivesWire covers the "add a project that isn't a git
 // repo" flow: tui/update.go branches on errors.Is(err, gitwt.ErrNotGitRepo)
 // to offer "git init it / add as plain". A plain string error would make

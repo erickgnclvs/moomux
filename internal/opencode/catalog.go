@@ -125,6 +125,16 @@ func get[T any](c cli, path string) (T, error) {
 
 // Read waits for provider plugins via the models command before reading the same location's API.
 func Read(dir string) (config.OpenCodeOptions, error) {
+	return read(dir, false)
+}
+
+// Models discovers the same model IDs as Read without querying agents or the default model.
+func Models(dir string) ([]string, error) {
+	opts, err := read(dir, true)
+	return opts.Models, err
+}
+
+func read(dir string, modelsOnly bool) (config.OpenCodeOptions, error) {
 	var opts config.OpenCodeOptions
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -168,6 +178,9 @@ func Read(dir string) (config.OpenCodeOptions, error) {
 	if err != nil {
 		return opts, err
 	}
+	if modelsOnly && models == nil {
+		return opts, fmt.Errorf("OpenCode did not return a model list")
+	}
 	opts.Variants = make(map[string][]string)
 	for _, m := range models {
 		if !m.Enabled {
@@ -186,6 +199,9 @@ func Read(dir string) (config.OpenCodeOptions, error) {
 		if _, ok := opts.Variants[id]; ok {
 			opts.Models = append(opts.Models, id)
 		}
+	}
+	if modelsOnly {
+		return opts, nil
 	}
 	agents, err := get[[]struct {
 		ID, Name, Mode string

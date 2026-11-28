@@ -41,6 +41,8 @@ type Server struct {
 	// new-session picker offers, served the same way as Config so a client
 	// never keeps its own copy. app.App.AgentOptions satisfies this.
 	AgentOptions func() []config.AgentOption
+	// OpenCodeModelCatalog returns model IDs for Settings across the core's projects.
+	OpenCodeModelCatalog func() config.OpenCodeModelCatalog
 	// Source is the derived per-session state stream — effective state,
 	// labels, quips, git/PR status, recovered prompts — computed once here
 	// rather than by each client. Optional; powers the "Watch" stream.
@@ -685,6 +687,12 @@ func (s *Server) dispatch(method string, a Args) (Result, error) {
 			return Result{Models: opts.Models}, err
 		}
 		return Result{OpenCode: &opts}, err
+	case "OpenCodeModelCatalog":
+		if s.OpenCodeModelCatalog == nil {
+			return Result{}, errors.New("server has no OpenCode model catalog")
+		}
+		catalog := s.OpenCodeModelCatalog()
+		return Result{OpenCodeCatalog: &catalog}, nil
 	case "AgentOptions":
 		if s.AgentOptions == nil {
 			return Result{}, errors.New("server has no agent options")

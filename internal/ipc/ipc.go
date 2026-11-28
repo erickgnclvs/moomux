@@ -120,6 +120,8 @@ type Result struct {
 	Models   []string                `json:"models,omitempty"`
 	Agents   []config.AgentOption    `json:"agents,omitempty"`
 	Themes   []config.Theme          `json:"themes,omitempty"`
+	// OpenCodeCatalog is the project-free model list for visibility settings.
+	OpenCodeCatalog *config.OpenCodeModelCatalog `json:"opencode_catalog,omitempty"`
 	// Ghostty is GhosttyConfig's answer, always present for that method —
 	// empty text and no files when there's no config.
 	Ghostty *GhosttyConfig `json:"ghostty,omitempty"`

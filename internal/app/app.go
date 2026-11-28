@@ -216,6 +216,45 @@ func (a *App) OpenCodeOptions(project string) (config.OpenCodeOptions, error) {
 	return opencode.Read(p.Repo)
 }
 
+// OpenCodeModelCatalog discovers model IDs for Settings, independently of the
+// selection in New Session. Exclusions remain in Config.ExcludedModels.
+func (a *App) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	a.cfgMu.RLock()
+	dirs := make(map[string]struct{}, len(a.Cfg.Projects))
+	for _, p := range a.Cfg.Projects {
+		dirs[p.Repo] = struct{}{}
+	}
+	a.cfgMu.RUnlock()
+
+	models := make(map[string]struct{})
+	succeeded := 0
+	for dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		ids, err := opencode.Models(dir)
+		if err != nil {
+			continue
+		}
+		succeeded++
+		for _, id := range ids {
+			models[id] = struct{}{}
+		}
+	}
+	var status config.OpenCodeCatalogStatus
+	switch {
+	case succeeded == len(dirs):
+		status = config.OpenCodeCatalogComplete
+	case succeeded == 0:
+		status = config.OpenCodeCatalogUnavailable
+	default:
+		status = config.OpenCodeCatalogPartial
+	}
+	ids := slices.AppendSeq(make([]string, 0, len(models)), maps.Keys(models))
+	slices.Sort(ids)
+	return config.OpenCodeModelCatalog{Models: ids, Status: status}
+}
+
 // mergeLevels adds levels' entries missing from all, each placed right after
 // the entry before it in levels, so lists that are each lowest-first merge
 // into one that still is: [low high] and [low medium high] give
