@@ -149,6 +149,7 @@ type Backend interface {
 	// the core's own working directory — see app.SuggestedProject.
 	SuggestedProject() (name, repo string)
 	OpenCodeOptions(project string) (config.OpenCodeOptions, error)
+	OpenCodeModelCatalog() config.OpenCodeModelCatalog
 	// AddProject's warning, when non-empty, accompanies a
 	// gitwt.ErrNotGitRepo failure — see app.AddProject.
 	AddProject(name string, p config.Project) (warning string, err error)
@@ -737,6 +738,8 @@ type Model struct {
 	// pickerFilterCursor indexes the agent or model visibility rows.
 	pickerFilterCursor int
 	filterAgents       bool
+	modelFilterCatalog config.OpenCodeModelCatalog
+	modelFilterRequest uint64
 	// themeCursor is an index into themeNames while ModeThemePicker is open.
 	// previewAppearance holds the appearance being live-previewed there
 	// ("", "light", or "dark") until Enter persists it or Esc reverts to

@@ -208,6 +208,14 @@ func (c *Client) OpenCodeOptions(project string) (config.OpenCodeOptions, error)
 	return *r.OpenCode, err
 }
 
+func (c *Client) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	r, err := c.call("OpenCodeModelCatalog", Args{})
+	if err != nil || r.OpenCodeCatalog == nil {
+		return config.OpenCodeModelCatalog{Models: []string{}, Status: config.OpenCodeCatalogUnavailable}
+	}
+	return *r.OpenCodeCatalog
+}
+
 // Themes fetches the server's color palettes — the agent-state colors a
 // front end renders, and the list a theme picker offers. Like AgentOptions,
 // it isn't part of tui.Backend: fetched once at startup, not per render.

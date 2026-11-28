@@ -2,12 +2,15 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/erickgnclvs/moomux/internal/config"
 )
 
 // pickerFilterRowMarker prefixes the highlighted row so focusedOverlayLine
@@ -47,16 +50,28 @@ func (m *Model) pickerRowExcluded(r pickerFilterRow) bool {
 	return m.cfg.ModelExcluded(r.agent, r.id)
 }
 
-// modelFilterRows lists every named model the core serves, agent by agent,
-// in the agent's own order. Agents with only "default" have nothing to hide.
+// modelFilterRows lists the core's named models, plus saved OpenCode exclusions
+// so a model can still be restored if its provider is no longer available.
 func (m *Model) modelFilterRows() []pickerFilterRow {
 	var rows []pickerFilterRow
 	for _, o := range m.agentOptions {
-		for _, id := range o.Models {
+		ids := o.Models
+		if o.Name == "opencode" {
+			ids = slices.Concat(ids, m.modelFilterCatalog.Models, m.cfg.ExcludedModels[o.Name])
+			slices.Sort(ids)
+			ids = slices.Compact(ids)
+		}
+		first := len(rows)
+		for _, id := range ids {
 			if id == "default" {
 				continue
 			}
 			rows = append(rows, pickerFilterRow{o.Name, id, m.modelLabels(o.Name, []string{id})[0]})
+		}
+		if o.Name == "opencode" {
+			slices.SortStableFunc(rows[first:], func(a, b pickerFilterRow) int {
+				return strings.Compare(strings.ToLower(b.label), strings.ToLower(a.label))
+			})
 		}
 	}
 	return rows
@@ -73,12 +88,24 @@ func (m *Model) hiddenModelCount() int {
 	return n
 }
 
-func (m *Model) openModelFilter() {
-	m.openPickerFilter(false)
+type modelFilterCatalogMsg struct {
+	request uint64
+	catalog config.OpenCodeModelCatalog
 }
 
-func (m *Model) openAgentFilter() {
+func (m *Model) openModelFilter() tea.Cmd {
+	m.openPickerFilter(false)
+	m.modelFilterCatalog = config.OpenCodeModelCatalog{}
+	m.modelFilterRequest++
+	request, backend := m.modelFilterRequest, m.backend
+	return func() tea.Msg {
+		return modelFilterCatalogMsg{request: request, catalog: backend.OpenCodeModelCatalog()}
+	}
+}
+
+func (m *Model) openAgentFilter() tea.Cmd {
 	m.openPickerFilter(true)
+	return nil
 }
 
 func (m *Model) openPickerFilter(agents bool) {
@@ -88,9 +115,30 @@ func (m *Model) openPickerFilter(agents bool) {
 	m.resetOverlayViewport()
 }
 
+func (m *Model) selectedPickerFilterRow() pickerFilterRow {
+	if m.mode == ModePickerFilter {
+		rows := m.pickerFilterRows()
+		if m.pickerFilterCursor < len(rows) {
+			return rows[m.pickerFilterCursor]
+		}
+	}
+	return pickerFilterRow{}
+}
+
+func (m *Model) restorePickerFilterRow(selected pickerFilterRow) {
+	rows := m.pickerFilterRows()
+	index := slices.IndexFunc(rows, func(row pickerFilterRow) bool {
+		return row.agent == selected.agent && row.id == selected.id
+	})
+	if index < 0 {
+		index = min(m.pickerFilterCursor, max(len(rows)-1, 0))
+	}
+	m.pickerFilterCursor = index
+}
+
 func (m *Model) renderPickerFilter() string {
 	var b strings.Builder
-	title, empty := "MODELS SHOWN IN PICKERS", "No model lists yet. They come from agent-usage."
+	title, empty := "MODELS SHOWN IN PICKERS", "No models to show."
 	if m.filterAgents {
 		title, empty = "AGENTS SHOWN IN PICKERS", "No agent options available."
 	}
@@ -132,11 +180,28 @@ func (m *Model) renderPickerFilter() string {
 
 // pickerFilterFooter mirrors settingsFooter's width-tiered approach.
 func (m *Model) pickerFilterFooter() string {
+	width := m.overlayWidth(formHintWidth)
 	controls := "↑↓ select  enter/←→ show or hide  esc back"
-	if lipgloss.Width(controls) > m.overlayWidth(formHintWidth) {
+	if lipgloss.Width(controls) > width {
 		controls = "esc back  enter toggle"
 	}
-	return muteStyle.Render(controls)
+	footer := muteStyle.Render(controls)
+	if m.filterAgents {
+		return footer
+	}
+	var notice string
+	switch m.modelFilterCatalog.Status {
+	case "":
+		notice = "Loading OpenCode models…"
+	case config.OpenCodeCatalogPartial:
+		notice = "OpenCode model list is incomplete."
+	case config.OpenCodeCatalogUnavailable:
+		notice = "OpenCode models unavailable."
+	}
+	if notice != "" {
+		footer = muteStyle.Width(width).Render(notice) + "\n" + footer
+	}
+	return footer
 }
 
 func (m *Model) updatePickerFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -186,6 +251,7 @@ func (m *Model) toggleModelExcluded(r pickerFilterRow) (tea.Model, tea.Cmd) {
 	}
 	m.cfg.SetModelExcluded(r.agent, r.id, excluded)
 	m.cfgAppliedAt = time.Now()
+	m.restorePickerFilterRow(r)
 	if excluded {
 		m.setFlash("info", r.label+": hidden from model pickers")
 	} else {

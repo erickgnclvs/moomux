@@ -117,6 +117,58 @@ func TestModelFilterHidesModelFromPicker(t *testing.T) {
 	}
 }
 
+func TestModelFilterUsesOpenCodeCatalog(t *testing.T) {
+	for _, status := range []config.OpenCodeCatalogStatus{
+		config.OpenCodeCatalogComplete, config.OpenCodeCatalogPartial, config.OpenCodeCatalogUnavailable,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			be := &fakeBackend{openCodeModelCatalog: config.OpenCodeModelCatalog{Status: status}}
+			if status != config.OpenCodeCatalogUnavailable {
+				be.openCodeModelCatalog.Models = []string{"provider/atlas", "provider/hidden"}
+			}
+			m := newTestModel(be)
+			m.cfg.SetModelExcluded("opencode", "provider/hidden", true)
+			m.cfg.SetModelExcluded("opencode", "provider/retired", true)
+			m.openSettings()
+			for settingsRows[m.settingsCursor].label != "hidden models" {
+				press(m, tea.KeyDown)
+			}
+			_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			if cmd == nil {
+				t.Fatal("opening Hidden Models did not request the OpenCode catalog")
+			}
+			if !strings.Contains(m.pickerFilterFooter(), "Loading OpenCode models") {
+				t.Fatal("missing loading message while the request is in flight")
+			}
+			m.Update(cmd())
+			var ids []string
+			for _, row := range m.modelFilterRows() {
+				if row.agent == "opencode" {
+					ids = append(ids, row.id)
+				}
+			}
+			want := []string{"provider/retired", "provider/hidden"}
+			if status != config.OpenCodeCatalogUnavailable {
+				want = append(want, "provider/atlas")
+			}
+			if !slices.Equal(ids, want) || m.hiddenModelCount() != 2 {
+				t.Fatalf("OpenCode rows = %v, hidden count = %d; want %v and 2", ids, m.hiddenModelCount(), want)
+			}
+			for m.selectedPickerFilterRow().id != "provider/retired" {
+				press(m, tea.KeyDown)
+			}
+			press(m, tea.KeyEnter)
+			if got := be.setModelExcludedCalls; !slices.Equal(got, []setModelExcludedCall{{"opencode", "provider/retired", false}}) {
+				t.Fatalf("SetModelExcluded calls = %+v", got)
+			}
+			press(m, tea.KeyEnter) // the cursor must move to the next existing row
+			if m.cfg.ModelExcluded("opencode", "provider/hidden") {
+				t.Fatal("could not restore the next hidden model")
+			}
+		})
+	}
+}
+
 // A newer agent table from the stream replaces the startup one, and an open
 // form keeps its model and thinking choices by value, not by index into
 // lists that just changed.

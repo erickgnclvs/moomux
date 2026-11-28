@@ -52,6 +52,7 @@ type fakeBackend struct {
 	reorderSessionsCalls []reorderSessionsCall
 
 	setModelExcludedCalls []setModelExcludedCall
+	openCodeModelCatalog  config.OpenCodeModelCatalog
 	reorderSessionsErr    error
 
 	moveProjectCalls []moveProjectCall
@@ -211,6 +212,10 @@ type setFolderCollapsedCall struct {
 
 type deleteFolderCall struct {
 	name string
+}
+
+func (f *fakeBackend) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	return f.openCodeModelCatalog
 }
 
 func (f *fakeBackend) OpenCodeOptions(project string) (config.OpenCodeOptions, error) {

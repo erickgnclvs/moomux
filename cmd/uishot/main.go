@@ -427,6 +427,10 @@ func (f *fakeBackend) OpenCodeOptions(project string) (config.OpenCodeOptions, e
 	return config.OpenCodeOptions{Models: []string{"local/atlas", "local/ember"}, DefaultModel: "local/atlas", Variants: map[string][]string{"local/atlas": {"low", "high"}}, Agents: []config.OpenCodeAgent{{ID: "build", Name: "Build"}, {ID: "plan", Name: "Plan"}}}, nil
 }
 
+func (f *fakeBackend) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	return config.OpenCodeModelCatalog{Models: []string{"local/atlas", "local/ember"}, Status: config.OpenCodeCatalogComplete}
+}
+
 // SuggestedProject mirrors the real core's cwd prefill. TestScreens pins the
 // working directory to "/", which app.SuggestedProject reports as unusable —
 // so the add-project screens render with empty fields, deterministically.
