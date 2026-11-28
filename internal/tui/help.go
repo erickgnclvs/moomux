@@ -45,6 +45,7 @@ func (m *Model) helpGroups() []helpGroup {
 				{"n", "new session"},
 				{"f", "find session (all projects)"},
 				{"enter / o", "open (attach tmux)"},
+				{m.keys.StartFresh.Help().Key, "start fresh (parked session)"},
 				{"x", "park (kill tmux)"},
 				{"d", "delete (or all marked)"},
 				{"space", "mark to delete"},

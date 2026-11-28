@@ -258,6 +258,8 @@ func (m *Model) focusedOverlayLine(content string) int {
 		}
 	case ModeThemePicker:
 		return lineContaining(content, themePickerRowMarker+themeNames[m.themeCursor])
+	case ModeStartFresh:
+		return lineContaining(content, freshRowMarker)
 	case ModePickerFilter:
 		// Only the selected row carries the marker. Its label isn't a safe
 		// needle: rows truncate it, and two agents can share a name.
@@ -428,6 +430,10 @@ func (m *Model) View() string {
 			"tab fields  ←→ change  enter save  esc cancel",
 			m.sessionForm.err,
 		)
+		return m.renderOverlay(content, footer, m.focusedOverlayLine(content))
+	case ModeStartFresh:
+		content := m.compactOverlayContent(m.renderStartFresh())
+		footer := m.formFooter("", "↑↓ choose  enter start  esc cancel", "")
 		return m.renderOverlay(content, footer, m.focusedOverlayLine(content))
 	case ModeEditProject:
 		content := m.compactOverlayContent(m.renderEditProject())

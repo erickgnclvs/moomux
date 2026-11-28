@@ -52,6 +52,7 @@ var screens = map[string][]string{
 	// "long-list" alone only ever shows the ⌄ one, since it starts at the top.
 	"long-list-scrolled": {"down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down", "down"},
 	"new-session":        {"n"},
+	"start-fresh":        {"F"},
 	// The sample data has two projects, so the form opens on the project
 	// row. From there, in newFormFields: prompt 1, thinking 2, name 3,
 	// branch 4, base branch 5, ticket 6, PR 7, agent 8, model 9.
@@ -326,9 +327,10 @@ type fakeBackend struct {
 func (f *fakeBackend) CreateSession(req session.CreateRequest) (session.Session, string, error) {
 	return session.Session{}, "", f.createErr
 }
-func (f *fakeBackend) OpenSession(id string) (string, error)   { return "", nil }
-func (f *fakeBackend) EnsureTmux(id string) (string, error)    { return "", nil }
-func (f *fakeBackend) DeleteSession(id string) (string, error) { return "", nil }
+func (f *fakeBackend) OpenSession(id string) (string, error)       { return "", nil }
+func (f *fakeBackend) EnsureTmux(id string) (string, error)        { return "", nil }
+func (f *fakeBackend) StartFresh(id, agent string) (string, error) { return "", nil }
+func (f *fakeBackend) DeleteSession(id string) (string, error)     { return "", nil }
 func (f *fakeBackend) WorktreeStatus(id string) (dirty, unpushed, ok bool) {
 	st, present := f.worktreeStatus[id]
 	if !present {
@@ -564,6 +566,7 @@ func sampleSessions() []session.Session {
 // sessions, by index — fed in as a StatusTickMsg, the same message the real
 // watcher delivers.
 var screenStates = map[string][]watcher.State{
+	"start-fresh": {watcher.Parked},
 	"needs-input": {watcher.NeedsInput},
 	"states":      {watcher.Working, watcher.Done, watcher.NeedsInput},
 }

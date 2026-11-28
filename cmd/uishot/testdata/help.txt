@@ -8,13 +8,13 @@
 │    f          find session (all      │
 │               projects)              │
 │    enter / o  open (attach tmux)     │
+│    F          start fresh (parked    │
+│               session)               │
 │    x          park (kill tmux)       │
 │    d          delete (or all         │
 │               marked)                │
 │    space      mark to delete         │
 │    M          mark merged/closed     │
-│               PRs                    │
-│    esc        clear marks            │
 │                                      │
 │  ↑↓/jk/pg scroll  ?/esc close        │
 │                                      │
@@ -28,6 +28,7 @@
 │    n          new session                                │
 │    f          find session (all projects)                │
 │    enter / o  open (attach tmux)                         │
+│    F          start fresh (parked session)               │
 │    x          park (kill tmux)                           │
 │    d          delete (or all marked)                     │
 │    space      mark to delete                             │
@@ -39,7 +40,6 @@
 │    t          tag ticket / PR                            │
 │    e          edit session                               │
 │    D          diff tool                                  │
-│    g          file into a folder                         │
 │                                                          │
 │  ↑↓/jk/pg scroll  ?/esc close                            │
 │                                                          │
@@ -54,17 +54,17 @@
 │    f          find session (all     ↓ / j              move down     │
 │               projects)             shift+↑↓ / KJ      reorder       │
 │    enter / o  open (attach tmux)                       session       │
-│    x          park (kill tmux)      tab / ] / →        next project  │
-│    d          delete (or all        shift+tab / [ / ←  prev project  │
-│               marked)               } / {              ...incl.      │
-│    space      mark to delete                           empty ones    │
-│    M          mark merged/closed    shift+←→ / HL      reorder       │
-│               PRs                                      project       │
-│    esc        clear marks           R                  force-copy    │
-│    a          archive session                          ticket/PR     │
-│    A          show archived                            links: off    │
-│    p          pin to top / unpin                                     │
-│    t          tag ticket / PR                                        │
+│    F          start fresh (parked   tab / ] / →        next project  │
+│               session)              shift+tab / [ / ←  prev project  │
+│    x          park (kill tmux)      } / {              ...incl.      │
+│    d          delete (or all                           empty ones    │
+│               marked)               shift+←→ / HL      reorder       │
+│    space      mark to delete                           project       │
+│    M          mark merged/closed    R                  force-copy    │
+│               PRs                                      ticket/PR     │
+│    esc        clear marks                              links: off    │
+│    a          archive session                                        │
+│    A          show archived                                          │
 │                                                                      │
 │  ↑↓/jk/pg scroll  ?/esc close                                        │
 │                                                                      │
@@ -79,13 +79,15 @@
            │    f          find session (all        ↓ / j              move down        │           
            │               projects)                shift+↑↓ / KJ      reorder session  │           
            │    enter / o  open (attach tmux)       tab / ] / →        next project     │           
-           │    x          park (kill tmux)         shift+tab / [ / ←  prev project     │           
-           │    d          delete (or all marked)   } / {              ...incl. empty   │           
-           │    space      mark to delete                              ones             │           
-           │    M          mark merged/closed PRs   shift+←→ / HL      reorder project  │           
-           │    esc        clear marks              R                  force-copy       │           
-           │    a          archive session                             ticket/PR        │           
-           │    A          show archived                               links: off       │           
+           │    F          start fresh (parked      shift+tab / [ / ←  prev project     │           
+           │               session)                 } / {              ...incl. empty   │           
+           │    x          park (kill tmux)                            ones             │           
+           │    d          delete (or all marked)   shift+←→ / HL      reorder project  │           
+           │    space      mark to delete           R                  force-copy       │           
+           │    M          mark merged/closed PRs                      ticket/PR        │           
+           │    esc        clear marks                                 links: off       │           
+           │    a          archive session                                              │           
+           │    A          show archived                                                │           
            │    p          pin to top / unpin                                           │           
            │    t          tag ticket / PR                                              │           
            │    e          edit session                                                 │           
@@ -96,8 +98,6 @@
            │                                                                            │           
            │                                                                            │           
            │  Projects                            General                               │           
-           │    /      pick project                 ?  toggle this help                 │           
-           │    n/e/d  add/edit/remove (picker)     q  quit                             │           
            │                                                                            │           
            │  ↑↓/jk/pg scroll  ?/esc close                                              │           
            │                                                                            │           

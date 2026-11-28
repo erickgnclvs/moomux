@@ -80,16 +80,23 @@ func (t *terminalBackend) OpenSession(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return t.attachStartedSession(id, hooksHint)
+}
+
+func (t *terminalBackend) StartFresh(id, agent string) (string, error) {
+	hint, err := t.Backend.StartFresh(id, agent)
+	if err != nil {
+		return "", err
+	}
+	return t.attachStartedSession(id, hint)
+}
+
+func (t *terminalBackend) attachStartedSession(id, hint string) (string, error) {
 	s, ok := findSession(t.Backend.Sessions(), id)
 	if !ok {
-		// EnsureTmux just revived it, so the session is running — we
-		// simply can't see its tmux name, and without that there is
-		// nothing to attach a terminal to. Say so: the core has no
-		// terminal to fall back to, and silently opening nothing is worse
-		// than an error.
-		return hooksHint, fmt.Errorf("session %q is running but isn't in the session list — can't tell which tmux session to open", id)
+		return hint, fmt.Errorf("session %q is running but isn't in the session list — can't tell which tmux session to open", id)
 	}
-	return app.JoinHints(hooksHint, t.open(s)), nil
+	return app.JoinHints(hint, t.open(s)), nil
 }
 
 // open opens s in this machine's terminal and returns the hint to show.

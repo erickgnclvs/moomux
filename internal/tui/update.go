@@ -438,6 +438,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.focusSession(msg.ID)
 		}
 		text := "opened " + msg.ID
+		if msg.Fresh {
+			text = "started fresh in " + msg.ID
+		}
 		if msg.Hint != "" {
 			text += " — " + msg.Hint
 		}
@@ -607,6 +610,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateWhatsNew(msg)
 		case ModeEditSession:
 			return m.updateEditSession(msg)
+		case ModeStartFresh:
+			return m.updateStartFresh(msg)
 		case ModeEditProject:
 			return m.updateEditProject(msg)
 		case ModeProjectPicker:
@@ -987,6 +992,10 @@ func (m *Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Open):
 		if len(m.sessions) > 0 {
 			return m, m.openSessionCmd(m.sessions[m.cursor].ID)
+		}
+	case key.Matches(msg, m.keys.StartFresh):
+		if len(m.sessions) > 0 {
+			return m.openStartFresh(m.sessions[m.cursor])
 		}
 	case key.Matches(msg, m.keys.Update):
 		if m.updating {

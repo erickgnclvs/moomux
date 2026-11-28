@@ -559,7 +559,7 @@ StartFresh, EnsureTmux and the other lifecycle mutations share a per-session
 file lock across core processes. Clients call StartFresh once, refresh, then
 attach. An older core's unknown-method error requires an upgrade, never a
 fallback sequence of agent mutation and EnsureTmux. The Mac exposes this
-operation; the iPhone and TUI have no Start fresh control in this change.
+operation, and the TUI opens the Start fresh agent picker with `F`.
 The coordinated implementation plan and shared-contract location are in
 [start-fresh-plan.md](start-fresh-plan.md).
 

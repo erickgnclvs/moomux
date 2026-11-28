@@ -1,0 +1,104 @@
+=== 40x20 ===
+                                        
+╭──────────────────────────────────────╮
+│                                      │
+│  Start fresh                         │
+│                                      │
+│  Choose an agent for feature-auth.   │
+│  Keeps the worktree. The old         │
+│  conversation won't resume here.     │
+│                                      │
+│   ▸ claude                           │
+│     codex                            │
+│     opencode                         │
+│     antigravity                      │
+│                                      │
+│                                      │
+│  ↑↓ choose  enter start  esc cancel  │
+│                                      │
+╰──────────────────────────────────────╯
+                                        
+                                        
+=== 60x24 ===
+                                                            
+                                                            
+                                                            
+╭──────────────────────────────────────────────────────────╮
+│                                                          │
+│  Start fresh                                             │
+│                                                          │
+│  Choose an agent for feature-auth.                       │
+│  Keeps the worktree. The old conversation won't resume   │
+│  here.                                                   │
+│                                                          │
+│   ▸ claude                                               │
+│     codex                                                │
+│     opencode                                             │
+│     antigravity                                          │
+│                                                          │
+│                                                          │
+│  ↑↓ choose  enter start  esc cancel                      │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+                                                            
+                                                            
+                                                            
+                                                            
+=== 72x24 ===
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+╭──────────────────────────────────────────────────────────────────────╮
+│                                                                      │
+│  Start fresh                                                         │
+│                                                                      │
+│  Choose an agent for feature-auth.                                   │
+│  Keeps the worktree. The old conversation won't resume here.         │
+│                                                                      │
+│   ▸ claude                                                           │
+│     codex                                                            │
+│     opencode                                                         │
+│     antigravity                                                      │
+│                                                                      │
+│                                                                      │
+│  ↑↓ choose  enter start  esc cancel                                  │
+│                                                                      │
+╰──────────────────────────────────────────────────────────────────────╯
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+=== 100x32 ===
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+           ╭────────────────────────────────────────────────────────────────────────────╮           
+           │                                                                            │           
+           │  Start fresh                                                               │           
+           │                                                                            │           
+           │  Choose an agent for feature-auth.                                         │           
+           │  Keeps the worktree. The old conversation won't resume here.               │           
+           │                                                                            │           
+           │   ▸ claude                                                                 │           
+           │     codex                                                                  │           
+           │     opencode                                                               │           
+           │     antigravity                                                            │           
+           │                                                                            │           
+           │                                                                            │           
+           │  ↑↓ choose  enter start  esc cancel                                        │           
+           │                                                                            │           
+           ╰────────────────────────────────────────────────────────────────────────────╯           
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
