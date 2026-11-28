@@ -610,6 +610,20 @@ func ExpandHome(p string) string {
 	return filepath.Join(home, strings.TrimPrefix(p, "~"))
 }
 
+// OpenCodeModelCatalog lists discovered model IDs across the core's projects.
+type OpenCodeModelCatalog struct {
+	Models []string              `json:"models"`
+	Status OpenCodeCatalogStatus `json:"status"`
+}
+
+type OpenCodeCatalogStatus string
+
+const (
+	OpenCodeCatalogComplete    OpenCodeCatalogStatus = "complete"
+	OpenCodeCatalogPartial     OpenCodeCatalogStatus = "partial"
+	OpenCodeCatalogUnavailable OpenCodeCatalogStatus = "unavailable"
+)
+
 // OpenCodeOptions contains only display and launch values for a single project.
 type OpenCodeOptions struct {
 	Models       []string            `json:"models,omitempty"`

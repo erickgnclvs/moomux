@@ -476,7 +476,7 @@ as plain folder" dialog.
 
 ### Methods
 
-**Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `Themes`, `GhosttyConfig`,
+**Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`,
 `SuggestedProject`, `WorktreeStatus`, `ChangeSummary`, `Capture`, `Diff`,
 `ReadBaseFile`.
 
@@ -488,6 +488,35 @@ every level any model offers. `models` is the full list. A picker leaves out
 the IDs in `Config.excluded_models[agent]`, which `SetModelExcluded` edits.
 
 `OpenCodeOptions` takes `args.project`. Its `result.opencode` contains the project's enabled model IDs, `default_model`, per-model `variants`, and visible primary `agents` with their IDs, names, and configured models. The first agent is the project default. A client passes the selected agent ID in `CreateRequest.OpenCodeAgent` and a selected variant in `Model` as `provider/model#variant`. With effort on default the client sends the model as selected. It leaves `Thinking` empty for native reasoning. The older `OpenCodeModels` method returns just `result.models`.
+
+`OpenCodeModelCatalog` is the project-free pull for model visibility Settings
+on the connected core. Omit `args` (or send `{}`).
+
+```jsonc
+{"method":"OpenCodeModelCatalog"}
+{"result":{"opencode_catalog":{"models":["provider/alpha","provider/beta"],"status":"partial"}}}
+```
+
+- `models` is always an array (possibly `[]`). It contains exact model IDs,
+  deduplicated and sorted lexicographically, from discovery in configured
+  project roots, including plain-folder projects. It includes discovered
+  models even when Moomux excludes them. New Session still calls
+  `OpenCodeOptions` with the selected project for launch choices.
+- `status` is `"complete"` when every configured root was read successfully
+  (also when there are no configured projects), `"partial"` when some roots
+  succeeded and others failed, or `"unavailable"` when there were projects
+  but none could be read. Partial answers retain every ID from successful
+  roots. A complete empty catalog is a genuine empty result; a partial
+  empty catalog is inconclusive, and unavailable always has `models: []`.
+  All three are normal results without `err`. Older cores return an unknown
+  method error; treat discovery as unavailable.
+- To show and restore saved exclusions, render the union of `models` and
+  `result.cfg.excluded_models.opencode` from `Config` (also available as
+  `cfg.excluded_models.opencode` on `Watch`). Treat the exclusion list as
+  empty when absent, and use it even when discovery is unavailable. An ID
+  present only in the exclusion list is still restorable:
+  `{"method":"SetModelExcluded","args":{"agent":"opencode","model":"provider/retired","on":false}}`.
+  `on: true` hides the ID. These settings apply across all projects on that core.
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below).
