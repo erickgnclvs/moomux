@@ -86,6 +86,10 @@ type fakeBackend struct {
 	openErr   error
 	openHint  string
 
+	freshCalls [][2]string
+	freshErr   error
+	freshHint  string
+
 	killCalls []string
 
 	tagCalls []tagCall
@@ -245,6 +249,10 @@ func (f *fakeBackend) OpenSession(id string) (string, error) {
 	return f.openHint, f.openErr
 }
 func (f *fakeBackend) EnsureTmux(id string) (string, error) { return "", nil }
+func (f *fakeBackend) StartFresh(id, agent string) (string, error) {
+	f.freshCalls = append(f.freshCalls, [2]string{id, agent})
+	return f.freshHint, f.freshErr
+}
 func (f *fakeBackend) DeleteSession(id string) (string, error) {
 	f.deleteCalls = append(f.deleteCalls, id)
 	if f.deleteErr == nil {

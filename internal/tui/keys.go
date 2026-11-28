@@ -10,6 +10,7 @@ type KeyMap struct {
 	MoveProjLeft   key.Binding
 	MoveProjRight  key.Binding
 	Open           key.Binding
+	StartFresh     key.Binding
 	New            key.Binding
 	Delete         key.Binding
 	Mark           key.Binding
@@ -60,6 +61,7 @@ func DefaultKeyMap() KeyMap {
 		MoveProjLeft:  key.NewBinding(key.WithKeys("shift+left", "H"), key.WithHelp("shift+←/H", "move project left")),
 		MoveProjRight: key.NewBinding(key.WithKeys("shift+right", "L"), key.WithHelp("shift+→/L", "move project right")),
 		Open:          key.NewBinding(key.WithKeys("enter", "o"), key.WithHelp("enter/o", "open")),
+		StartFresh:    key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "start fresh")),
 		New:           key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "new")),
 		Delete:        key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
 		Archive:       key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "archive")),

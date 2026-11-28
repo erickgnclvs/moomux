@@ -46,6 +46,9 @@ type Backend interface {
 	// is sitting at, not necessarily the one running the core. On App and
 	// ipc.Client this is EnsureTmux and nothing else.
 	OpenSession(id string) (hint string, err error)
+	// StartFresh launches a new conversation in a parked session. The TUI's
+	// terminal wrapper attaches after the core succeeds, as with OpenSession.
+	StartFresh(id, agent string) (hint string, err error)
 	// EnsureTmux revives a session's tmux and agent without opening a
 	// terminal — for front ends that attach tmux themselves (the macOS
 	// app). The TUI doesn't call it; it lives here because Backend is the
@@ -212,6 +215,7 @@ const (
 	ModePickerFilter
 	ModeConfirmDeleteFolder
 	ModeWhatsNew
+	ModeStartFresh
 )
 
 // agentNames lists the agent CLIs a session/project can run, in the core's
@@ -645,6 +649,7 @@ type Model struct {
 	detailHeights map[detailHeightKey]int
 
 	mode                    Mode
+	freshForm               freshForm
 	nameInput               textinput.Model
 	branchInput             textinput.Model
 	baseBranchInput         textinput.Model

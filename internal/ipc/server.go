@@ -747,13 +747,7 @@ func (s *Server) dispatch(method string, a Args) (Result, error) {
 		hint, err := b.EnsureTmux(a.ID)
 		return Result{Hint: hint}, err
 	case "StartFresh":
-		fresh, ok := b.(interface {
-			StartFresh(id, agent string) (string, error)
-		})
-		if !ok {
-			return Result{}, errors.New("StartFresh is not supported by this core")
-		}
-		hint, err := fresh.StartFresh(a.ID, a.Agent)
+		hint, err := b.StartFresh(a.ID, a.Agent)
 		return Result{Hint: hint}, err
 	case "DeleteSession":
 		hint, err := b.DeleteSession(a.ID)

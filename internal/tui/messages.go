@@ -64,8 +64,9 @@ type InfoMsg struct {
 }
 
 type SessionOpenedMsg struct {
-	ID   string
-	Hint string
+	ID    string
+	Hint  string
+	Fresh bool
 }
 type LinkOpenedMsg struct{ URL string }
 type SessionCreatedMsg struct {

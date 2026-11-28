@@ -36,6 +36,7 @@ type stubBackend struct {
 	calls      []string
 	gotReq     session.CreateRequest
 	createHint string
+	freshErr   error
 	// order, when shared with a fakeOpener, records core calls and terminal
 	// calls in one sequence — the close path's correctness is which side
 	// runs when, not just that both ran.
@@ -56,6 +57,15 @@ func (s *stubBackend) EnsureTmux(id string) (string, error) {
 func (s *stubBackend) OpenSession(id string) (string, error) {
 	s.calls = append(s.calls, "OpenSession:"+id)
 	return "", nil
+}
+
+func (s *stubBackend) StartFresh(id, agent string) (string, error) {
+	s.calls = append(s.calls, "StartFresh:"+id+":"+agent)
+	if s.freshErr != nil {
+		return "", s.freshErr
+	}
+	s.sessions[0].TmuxSession = "moomux-current"
+	return "fresh hint", nil
 }
 
 func (s *stubBackend) Sessions() []session.Session { return s.sessions }
@@ -112,6 +122,29 @@ func TestTerminalBackendOpensLocallyNotInCore(t *testing.T) {
 	}
 	if len(term.opened) != 1 || term.opened[0] != "moomux-a" {
 		t.Fatalf("want the local terminal opened on moomux-a, got %v", term.opened)
+	}
+}
+
+func TestTerminalBackendStartFreshAttachesOnlyOnSuccess(t *testing.T) {
+	b := &stubBackend{sessions: []session.Session{
+		{ID: "demo:a", Name: "a", TmuxSession: "moomux-legacy"},
+	}}
+	term := &fakeOpener{}
+	l := &terminalBackend{Backend: b, term: term}
+
+	b.freshErr = fmt.Errorf("session is already live")
+	if _, err := l.StartFresh("demo:a", "codex"); err != b.freshErr || len(term.opened) != 0 {
+		t.Fatalf("failed start: err = %v, opens = %v", err, term.opened)
+	}
+	b.freshErr = nil
+	if hint, err := l.StartFresh("demo:a", "codex"); err != nil || hint != "fresh hint" {
+		t.Fatalf("start: hint = %q, err = %v", hint, err)
+	}
+	if !reflect.DeepEqual(b.calls, []string{"StartFresh:demo:a:codex", "StartFresh:demo:a:codex"}) {
+		t.Fatalf("core calls = %v", b.calls)
+	}
+	if !reflect.DeepEqual(term.opened, []string{"moomux-current"}) {
+		t.Fatalf("opened terminals = %v", term.opened)
 	}
 }
 
@@ -293,7 +326,7 @@ func TestTerminalBackendDeleteSessionClosesTabAroundTheDelete(t *testing.T) {
 //
 // Overridden here, because each opens or closes a terminal:
 //
-//	CreateSession, OpenSession, KillTmux, DeleteSession
+//	CreateSession, OpenSession, StartFresh, KillTmux, DeleteSession
 //
 // Everything else is core-only work and passes straight through. The
 // folder methods are the reviewed example: DeleteFolder un-parents its
@@ -311,7 +344,7 @@ var wantBackendMethods = []string{
 	"SetAgentExcluded", "SetAutoSubmitDefault", "SetAutoTmux", "SetCompactDetail", "SetFolderCollapsed", "SetModelExcluded", "SetProjectCollapsed",
 	"SetSessionAgent", "SetSessionArchived", "SetSessionFolder", "SetSessionPinned", "SetSessionProtected",
 	"SetSessionPrompt", "SetSessionTags", "SetSortRecentFirst", "SetTerminalPane", "SetTheme",
-	"SuggestedProject", "UpdateProject", "WorktreeStatus",
+	"StartFresh", "SuggestedProject", "UpdateProject", "WorktreeStatus",
 }
 
 func TestTerminalBackendCoversEveryBackendMethod(t *testing.T) {
