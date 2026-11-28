@@ -10,6 +10,7 @@
 │     compact detail view      [off]   │
 │   ▸ terminal pane             [on]   │
 │     hidden models             none   │
+│     hidden agents             none   │
 │     diff tool              not set   │
 │     Agent usage      not available   │
 │                                      │
@@ -18,9 +19,7 @@
 │  esc close  enter change             │
 │                                      │
 ╰──────────────────────────────────────╯
-                                        
 === 60x24 ===
-                                                            
                                                             
                                                             
 ╭──────────────────────────────────────────────────────────╮
@@ -34,6 +33,7 @@
 │     compact detail view                          [off]   │
 │   ▸ terminal pane                                 [on]   │
 │     hidden models                                 none   │
+│     hidden agents                                 none   │
 │     diff tool                                  not set   │
 │     Agent usage                          not available   │
 │                                                          │
@@ -47,7 +47,6 @@
 === 72x24 ===
                                                                         
                                                                         
-                                                                        
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                      │
 │  SETTINGS                                                            │
@@ -59,6 +58,7 @@
 │     compact detail view                                      [off]   │
 │   ▸ terminal pane                                             [on]   │
 │     hidden models                                             none   │
+│     hidden agents                                             none   │
 │     diff tool                                              not set   │
 │     Agent usage                                      not available   │
 │                                                                      │
@@ -76,7 +76,6 @@
                                                                                                     
                                                                                                     
                                                                                                     
-                                                                                                    
            ╭────────────────────────────────────────────────────────────────────────────╮           
            │                                                                            │           
            │  SETTINGS                                                                  │           
@@ -88,6 +87,7 @@
            │     compact detail view                                            [off]   │           
            │   ▸ terminal pane                                                   [on]   │           
            │     hidden models                                                   none   │           
+           │     hidden agents                                                   none   │           
            │     diff tool                                                    not set   │           
            │     Agent usage                                            not available   │           
            │                                                                            │           

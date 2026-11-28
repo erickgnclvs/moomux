@@ -2682,6 +2682,28 @@ func (a *App) SetTerminalPane(on bool) error {
 	return nil
 }
 
+// SetAgentExcluded changes picker visibility while keeping an agent available
+// for new sessions. Existing sessions and explicit launches are unaffected.
+func (a *App) SetAgentExcluded(agent string, excluded bool) error {
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	if err := config.Reload(a.CfgPath, a.Cfg); err != nil {
+		return fmt.Errorf("reload config: %w", err)
+	}
+	next := *a.Cfg
+	next.SetAgentExcluded(agent, excluded)
+	if excluded && !slices.ContainsFunc(agentOptionsTable, func(o config.AgentOption) bool {
+		return !next.AgentExcluded(o.Name)
+	}) {
+		return errors.New("at least one agent must stay visible")
+	}
+	if err := config.Save(a.CfgPath, &next); err != nil {
+		return fmt.Errorf("save config: %w", err)
+	}
+	*a.Cfg = next
+	return nil
+}
+
 // SetModelExcluded adds agent's model id to, or removes it from, the list
 // model pickers leave out (config.ExcludedModels).
 func (a *App) SetModelExcluded(agent, id string, excluded bool) error {

@@ -486,6 +486,10 @@ display name is in `model_names` and its thinking levels in `model_thinking`
 (both keyed by model ID); `thinking` is then the list for model `"default"`,
 every level any model offers. `models` is the full list. A picker leaves out
 the IDs in `Config.excluded_models[agent]`, which `SetModelExcluded` edits.
+`AgentOptions` also keeps the full agent list. Agent pickers leave out names
+in `Config.excluded_agents`, which `SetAgentExcluded` edits; an existing
+session can keep its current agent even if hidden. At least one agent must
+stay visible.
 
 `OpenCodeOptions` takes `args.project`. Its `result.opencode` contains the project's enabled model IDs, `default_model`, per-model `variants`, and visible primary `agents` with their IDs, names, and configured models. The first agent is the project default. A client passes the selected agent ID in `CreateRequest.OpenCodeAgent` and a selected variant in `Model` as `provider/model#variant`. With effort on default the client sends the model as selected. It leaves `Thinking` empty for native reasoning. The older `OpenCodeModels` method returns just `result.models`.
 
@@ -1097,7 +1101,8 @@ that; over the wire it is still just `ReorderSessions` with the full list.
 `UpdateProject`, `RemoveProject`, `MoveProject`.
 
 **Settings** — `SetTheme`, `SetAutoSubmitDefault`, `SetSortRecentFirst`,
-`SetAutoTmux`, `SetCompactDetail`, `SetTerminalPane`, `SetModelExcluded` (`agent`, `model`, `on` = hidden).
+`SetAutoTmux`, `SetCompactDetail`, `SetTerminalPane`, `SetModelExcluded` (`agent`, `model`, `on` = hidden),
+`SetAgentExcluded` (`agent`, `on` = hidden).
 
 Front-end-owned settings deliberately have no method here — see "act on the
 right one" below.

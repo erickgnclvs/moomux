@@ -630,6 +630,11 @@ func (f *fakeBackend) SetModelExcluded(agent, id string, excluded bool) error {
 	return nil
 }
 
+func (f *fakeBackend) SetAgentExcluded(agent string, excluded bool) error {
+	f.cfg.SetAgentExcluded(agent, excluded)
+	return nil
+}
+
 type setModelExcludedCall struct {
 	agent, id string
 	excluded  bool

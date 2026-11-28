@@ -176,6 +176,8 @@ type Backend interface {
 	// SetModelExcluded adds agent's model id to, or removes it from, the
 	// list model pickers leave out.
 	SetModelExcluded(agent, id string, excluded bool) error
+	// SetAgentExcluded hides or shows an agent in pickers.
+	SetAgentExcluded(agent string, excluded bool) error
 	// ConfigSnapshot returns the backend's current config. Only ever call
 	// this from inside a tea.Cmd closure, after the mutation it's reporting
 	// on — never from Update()/View() directly (it may do I/O, e.g. an IPC
@@ -206,7 +208,7 @@ const (
 	ModeSettings
 	ModeFolderForm
 	ModeFolders
-	ModeModelFilter
+	ModePickerFilter
 	ModeConfirmDeleteFolder
 	ModeWhatsNew
 )
@@ -236,6 +238,35 @@ func (m *Model) agentNames() []string {
 		names[i] = o.Name
 	}
 	return names
+}
+
+// pickerAgents keeps the current choice editable even if it was hidden,
+// so changing another field never silently changes the session's agent.
+func (m *Model) pickerAgents(current string) []string {
+	names := m.agentNames()
+	first := names[0]
+	shown := slices.DeleteFunc(names, func(name string) bool {
+		return name != current && m.cfg.AgentExcluded(name)
+	})
+	if len(shown) == 0 {
+		// A hand-edited config can hide every agent. Keep the form usable.
+		return []string{first}
+	}
+	return shown
+}
+
+func (m *Model) cycleAgent(current string, step int) int {
+	choices := m.pickerAgents(current)
+	i := slices.Index(choices, current)
+	return m.agentNameIndex(choices[(i+step+len(choices))%len(choices)])
+}
+
+func (m *Model) lastVisibleAgent() string {
+	choices := m.pickerAgents("")
+	if last := config.AgentName(m.cfg.LastAgent); slices.Contains(choices, last) {
+		return last
+	}
+	return choices[0]
 }
 
 // modelNamesFor returns agent's model choices, falling back to the first
@@ -369,8 +400,7 @@ type formSelection struct {
 }
 
 // captureFormSelection records the form's choices before a snapshot changes
-// the lists they index into: the agent table (models.json was rewritten) or
-// the config (a model hidden or shown from another front end).
+// the lists they index into, or before submission in case the create fails.
 func (m *Model) captureFormSelection() formSelection {
 	var s formSelection
 	s.agent, s.model = m.newFormAgentModel()
@@ -384,12 +414,17 @@ func (m *Model) captureFormSelection() formSelection {
 // A model that dropped out of its list stays chosen as the extra entry rather
 // than becoming a neighbour.
 func (m *Model) restoreFormSelection(s formSelection) {
+	m.newFormAgentIdx = m.agentNameIndex(s.agent)
+	if m.agentNames()[m.newFormAgentIdx] != s.agent {
+		m.newFormAgentIdx = m.agentNameIndex(m.pickerAgents("")[0])
+		s = formSelection{agent: m.agentNames()[m.newFormAgentIdx]}
+		m.newFormExtraModel = ""
+	}
 	if s.model != "" && s.model != "default" && !slices.Contains(m.newFormModelChoices(s.agent), s.model) {
 		m.newFormExtraModel = s.model
 	}
 	m.newFormModelIdx = max(slices.Index(m.newFormModelChoices(s.agent), s.model), 0)
 	m.newFormKeepThinking(s.thinking)
-	m.modelFilterCursor = min(m.modelFilterCursor, max(len(m.modelFilterRows())-1, 0))
 }
 
 // newFormKeepThinking re-points newFormThinkingIdx after the model changes:
@@ -699,9 +734,9 @@ type Model struct {
 	// finishes; a session that failed to delete is still in the store, so
 	// it simply reappears.
 	deleting map[string]bool
-	// modelFilterCursor is an index into modelFilterRows() while
-	// ModeModelFilter is open.
-	modelFilterCursor int
+	// pickerFilterCursor indexes the agent or model visibility rows.
+	pickerFilterCursor int
+	filterAgents       bool
 	// themeCursor is an index into themeNames while ModeThemePicker is open.
 	// previewAppearance holds the appearance being live-previewed there
 	// ("", "light", or "dark") until Enter persists it or Esc reverts to

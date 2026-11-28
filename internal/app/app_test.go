@@ -4565,6 +4565,39 @@ func TestAgentOptionsThinkingPerModel(t *testing.T) {
 	}
 }
 
+func TestSetAgentExcludedPersistsAndKeepsOneVisible(t *testing.T) {
+	a, _, _ := newTestApp(t, nil)
+	last := agentOptionsTable[len(agentOptionsTable)-1].Name
+	for _, option := range agentOptionsTable[:len(agentOptionsTable)-1] {
+		if err := a.SetAgentExcluded(option.Name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.SetAgentExcluded(last, true); err == nil {
+		t.Fatal("hid the last visible agent")
+	}
+	loaded, err := config.Load(a.CfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, option := range agentOptionsTable {
+		if loaded.AgentExcluded(option.Name) != (option.Name != last) {
+			t.Fatalf("unexpected saved exclusions: %v", loaded.ExcludedAgents)
+		}
+	}
+	if live := a.ConfigSnapshot(); live.AgentExcluded(last) {
+		t.Fatal("rejected exclusion changed the live config")
+	}
+	first := agentOptionsTable[0].Name
+	if err := a.SetAgentExcluded(first, false); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = config.Load(a.CfgPath)
+	if err != nil || loaded.AgentExcluded(first) {
+		t.Fatalf("showing %s was not persisted: %v, %v", first, loaded, err)
+	}
+}
+
 // TestSetModelExcludedPersists pins that hiding a model is saved to
 // config.toml, and that showing it again removes the agent's entry.
 func TestSetModelExcludedPersists(t *testing.T) {
