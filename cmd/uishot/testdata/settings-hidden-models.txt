@@ -1,8 +1,6 @@
 === 40x20 ===
-                                        
 ╭──────────────────────────────────────╮
 │                                      │
-│  MODELS SHOWN IN PICKERS             │
 │                                      │
 │  claude                              │
 │   ▸ Sonnet                    [on]   │
@@ -14,14 +12,14 @@
 │     Terra                     [on]   │
 │     Luna                      [on]   │
 │                                      │
+│  opencode                            │
+│     local/ember               [on]   │
+│     local/atlas               [on]   │
+│                                      │
 │  esc back  enter toggle              │
 │                                      │
 ╰──────────────────────────────────────╯
-                                        
-                                        
 === 60x24 ===
-                                                            
-                                                            
                                                             
 ╭──────────────────────────────────────────────────────────╮
 │                                                          │
@@ -37,16 +35,16 @@
 │     Terra                                         [on]   │
 │     Luna                                          [on]   │
 │                                                          │
+│  opencode                                                │
+│     local/ember                                   [on]   │
+│     local/atlas                                   [on]   │
+│                                                          │
 │  ↑↓ select  enter/←→ show or hide  esc back              │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
                                                             
                                                             
-                                                            
-                                                            
 === 72x24 ===
-                                                                        
-                                                                        
                                                                         
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                      │
@@ -62,16 +60,16 @@
 │     Terra                                                     [on]   │
 │     Luna                                                      [on]   │
 │                                                                      │
+│  opencode                                                            │
+│     local/ember                                               [on]   │
+│     local/atlas                                               [on]   │
+│                                                                      │
 │  ↑↓ select  enter/←→ show or hide  esc back                          │
 │                                                                      │
 ╰──────────────────────────────────────────────────────────────────────╯
                                                                         
                                                                         
-                                                                        
-                                                                        
 === 100x32 ===
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     
@@ -91,11 +89,13 @@
            │     Terra                                                           [on]   │           
            │     Luna                                                            [on]   │           
            │                                                                            │           
+           │  opencode                                                                  │           
+           │     local/ember                                                     [on]   │           
+           │     local/atlas                                                     [on]   │           
+           │                                                                            │           
            │  ↑↓ select  enter/←→ show or hide  esc back                                │           
            │                                                                            │           
            ╰────────────────────────────────────────────────────────────────────────────╯           
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

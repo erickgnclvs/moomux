@@ -49,6 +49,7 @@ type fakeBackend struct {
 	onAddProject      func(string, config.Project)
 	cfg               *config.Config
 	agentOptions      []config.AgentOption
+	openCodeCatalog   config.OpenCodeModelCatalog
 	paneCwd           func(string) (string, error) // Server.PaneCwd
 	mu                sync.Mutex
 }
@@ -62,6 +63,9 @@ type projectCollapsedCall struct {
 
 func (f *fakeBackend) OpenCodeOptions(project string) (config.OpenCodeOptions, error) {
 	return config.OpenCodeOptions{Models: []string{project + "/test"}, DefaultModel: project + "/test", Variants: map[string][]string{project + "/test": {"low", "high"}}, Agents: []config.OpenCodeAgent{{ID: "build", Name: "Build"}, {ID: "review", Name: "Review", Model: project + "/test"}}}, nil
+}
+func (f *fakeBackend) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	return f.openCodeCatalog
 }
 func (f *fakeBackend) SuggestedProject() (string, string) { return "", "" }
 
@@ -619,7 +623,10 @@ func TestOpenCodeModelCatalogWire(t *testing.T) {
 			`{"result":{"opencode_catalog":{"models":[],"status":"unavailable"}}}`},
 	} {
 		t.Run(string(tc.catalog.Status), func(t *testing.T) {
-			c, _ := serve(t, &Server{OpenCodeModelCatalog: func() config.OpenCodeModelCatalog { return tc.catalog }})
+			c, _ := serve(t, &Server{Backend: &fakeBackend{openCodeCatalog: tc.catalog}})
+			if got := c.OpenCodeModelCatalog(); got.Status != tc.catalog.Status || got.Models == nil || !slices.Equal(got.Models, tc.catalog.Models) {
+				t.Fatalf("client catalog = %+v, want %+v", got, tc.catalog)
+			}
 			conn, err := c.dial()
 			if err != nil {
 				t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/erickgnclvs/moomux/internal/config"
@@ -36,7 +37,7 @@ type settingsRow struct {
 	set             func(*config.Config, bool) // toggle rows only
 	persist         func(Backend, bool) error  // toggle rows only
 	flash           func(next bool) string     // toggle rows only; status line shown after applying
-	open            func(m *Model)             // drill rows only; opens the row's own screen
+	open            func(m *Model) tea.Cmd     // drill rows only; opens the row's own screen
 	renderValue     func(m *Model) string      // right-hand column
 	refreshSessions bool                       // whether applying should also refresh the session list (sort mode only)
 }

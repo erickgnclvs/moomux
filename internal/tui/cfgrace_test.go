@@ -22,6 +22,10 @@ type aliasingBackend struct {
 func (b *aliasingBackend) OpenCodeOptions(project string) (config.OpenCodeOptions, error) {
 	return config.OpenCodeOptions{}, nil
 }
+
+func (b *aliasingBackend) OpenCodeModelCatalog() config.OpenCodeModelCatalog {
+	return config.OpenCodeModelCatalog{Status: config.OpenCodeCatalogComplete}
+}
 func (b *aliasingBackend) SuggestedProject() (string, string) { return "", "" }
 
 func (b *aliasingBackend) AddProject(name string, p config.Project) (string, error) {

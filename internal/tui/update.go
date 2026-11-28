@@ -25,6 +25,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// One backend read per pass — see allSessions.
 	m.invalidateSessions()
 	switch msg := msg.(type) {
+	case modelFilterCatalogMsg:
+		if msg.request == m.modelFilterRequest && m.mode == ModePickerFilter && !m.filterAgents {
+			selected := m.selectedPickerFilterRow()
+			m.modelFilterCatalog = msg.catalog
+			m.restorePickerFilterRow(selected)
+		}
+		return m, nil
 	case openCodeOptionsMsg:
 		if msg.request == m.openCodeRequest {
 			m.openCodeCatalog.loading = false
@@ -90,6 +97,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// an open form indexes into, so its choices are kept by value.
 		sel := m.captureFormSelection()
 		editAgent := m.agentNames()[m.sessionForm.agentIdx]
+		filterRow := m.selectedPickerFilterRow()
 		m.applyStreamedCfg(msg.Snap)
 		mergedNote := ""
 		if msg.Snap.Views != nil {
@@ -115,7 +123,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.restoreFormSelection(sel)
 		m.sessionForm.agentIdx = m.agentNameIndex(editAgent)
 		if m.mode == ModePickerFilter {
-			m.pickerFilterCursor = min(m.pickerFilterCursor, max(len(m.pickerFilterRows())-1, 0))
+			m.restorePickerFilterRow(filterRow)
 		}
 		m.maybeShowWhatsNew(msg.Snap.WhatsNew)
 		m.invalidateSessions()
@@ -2297,11 +2305,12 @@ func (m *Model) updateProjectPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // to ModeSettings rather than ModeList — it deliberately leaves
 // sessionDialogReturn untouched, since ModeSettings itself still needs that
 // value for its own Esc handling.
-func (m *Model) openThemePicker() {
+func (m *Model) openThemePicker() tea.Cmd {
 	m.themeCursor = themeIndex(m.cfg.Theme)
 	m.previewAppearance = m.cfg.Appearance
 	m.mode = ModeThemePicker
 	m.resetOverlayViewport()
+	return nil
 }
 
 // openSettings opens ModeSettings at its first row. Like the other dialogs,
@@ -2392,8 +2401,7 @@ func (m *Model) applySettingsRow(i int) (tea.Model, tea.Cmd) {
 	case settingsRowInfo:
 		return m, nil
 	case settingsRowDrill:
-		row.open(m)
-		return m, nil
+		return m, row.open(m)
 	case settingsRowText:
 		m.settingsInput = textinput.New()
 		m.settingsInput.CharLimit = 256
