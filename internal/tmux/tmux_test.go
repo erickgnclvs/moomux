@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -375,8 +376,42 @@ func TestKillSession(t *testing.T) {
 	if err := c.KillSession("moomux-foo"); err != nil {
 		t.Fatal(err)
 	}
-	if got := fr.calls[0]; !reflect.DeepEqual(got, []string{"kill-session", "-t", "=moomux-foo"}) {
-		t.Fatalf("got %v", got)
+	want := [][]string{
+		{"list-panes", "-s", "-t", "=moomux-foo", "-F", "#{pane_pid}"},
+		{"kill-session", "-t", "=moomux-foo"},
+	}
+	if !reflect.DeepEqual(fr.calls, want) {
+		t.Fatalf("got %v, want %v", fr.calls, want)
+	}
+}
+
+func TestDescendants(t *testing.T) {
+	ps := "  1     0\n 10     1\n 11    10\n 12    11\n 13    10\n 20     1\n 21    20\n"
+	got := descendants(ps, []int{10})
+	slices.Sort(got)
+	if want := []int{10, 11, 12, 13}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// The lnav case: a straggler that ignores both SIGHUP and SIGTERM must still
+// be gone when reap returns. SIG_IGN survives exec, so sleep inherits it.
+func TestReapKillsWhatIgnoresTerm(t *testing.T) {
+	defer func(g time.Duration) { reapGrace = g }(reapGrace)
+	reapGrace = 200 * time.Millisecond
+	cmd := exec.Command("sh", "-c", `trap "" HUP TERM; exec sleep 30`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	time.Sleep(100 * time.Millisecond) // let the trap land before reap's TERM
+	reap([]int{cmd.Process.Pid})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("process survived reap")
 	}
 }
 
