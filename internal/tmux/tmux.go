@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -552,10 +553,93 @@ func (c *Client) RenameSession(old, new string) error {
 	return err
 }
 
+// KillSession kills the session, then whatever its panes started that
+// outlived it. kill-session only closes the panes' ptys; a process that
+// doesn't exit on the SIGHUP that delivers is reparented to launchd and
+// runs on unseen — lnav, from a deleted worktree's start-logs.sh, spun on
+// read() of its dead tty at 100% CPU for 22h and ignored SIGTERM.
 func (c *Client) KillSession(name string) error {
 	c.forgetAgentWindow(name)
+	tree := c.paneTrees(name)
 	_, err := c.Runner.Run("kill-session", "-t", Exact(name))
+	if err == nil {
+		reap(tree)
+	}
 	return err
+}
+
+// paneTrees lists every process running under name's panes. It has to run
+// before the kill: survivors are reparented once their pane's shell dies,
+// and nothing then ties them to the session.
+func (c *Client) paneTrees(name string) []int {
+	out, err := c.Runner.Run("list-panes", "-s", "-t", Exact(name), "-F", "#{pane_pid}")
+	if err != nil {
+		return nil
+	}
+	var roots []int
+	for _, f := range strings.Fields(out) {
+		if pid, err := strconv.Atoi(f); err == nil {
+			roots = append(roots, pid)
+		}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	ps, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	return descendants(string(ps), roots)
+}
+
+// descendants returns roots and every process below them, from
+// `ps -o pid=,ppid=` output.
+func descendants(ps string, roots []int) []int {
+	children := map[int][]int{}
+	for _, line := range strings.Split(ps, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	tree := slices.Clone(roots)
+	for i := 0; i < len(tree); i++ {
+		tree = append(tree, children[tree[i]]...)
+	}
+	return tree
+}
+
+var reapGrace = time.Second
+
+// reap gives pids reapGrace to exit on the SIGHUP kill-session sent, then
+// SIGTERMs the rest, then SIGKILLs whatever ignored that too. Most sessions
+// are gone before the first check, so this costs nothing then.
+// ponytail: pids are trusted across the ~2s window; a reused pid would be
+// signalled. Pair each with its start time if that ever bites.
+func reap(pids []int) {
+	for _, sig := range []syscall.Signal{0, syscall.SIGTERM, syscall.SIGKILL} {
+		left := pids[:0]
+		for _, pid := range pids {
+			// Signal 0 only probes. Never ourselves: a core run from one
+			// of the session's own panes would otherwise kill itself.
+			if pid != os.Getpid() && syscall.Kill(pid, sig) == nil {
+				left = append(left, pid)
+			}
+		}
+		pids = left
+		for deadline := time.Now().Add(reapGrace); len(pids) > 0 && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+			pids = slices.DeleteFunc(pids, func(pid int) bool { return syscall.Kill(pid, 0) != nil })
+		}
+		if len(pids) == 0 {
+			return
+		}
+	}
 }
 
 // CurrentSessionName resolves the caller's explicit pane on its tmux server.
