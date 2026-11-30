@@ -95,10 +95,11 @@ func (s *Server) attachPTY(c net.Conn, r io.Reader, session string, cols, rows i
 		return nil // the client is gone; there is nobody to report to
 	}
 	go func() {
-		// Closing the socket is the detach: this copy ends, the pty's
-		// master closes, tmux's client sees EOF and exits, and the copy
-		// below returns. Nothing else has to notice.
+		// Closing the socket is the detach. Stop this attach's tmux
+		// client before closing the master: a blocked PTY read can hold
+		// the master open until the client exits, even on an idle pane.
 		_, _ = io.Copy(f, r)
+		_ = cmd.Process.Kill()
 		_ = f.Close()
 	}()
 	// Ends on tmux exiting (the session was killed, or the user detached
