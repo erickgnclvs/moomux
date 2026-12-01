@@ -1472,26 +1472,18 @@ func (a *App) waitForPaneStable(tmuxSession, seed string, deadline time.Time) st
 // the process's own statement that it is now reading keystrokes — the shell
 // clears it for the duration of the command it launched, so it going back on
 // means the agent, not the shell, is waiting for input. Best-effort: agents
-// that never enable it fall through to the old timing-based behavior, except
-// for OpenCode, where a failed launch would submit the task to the shell.
-func (a *App) waitForPaneAcceptingPaste(tmuxSession string, openCode bool) error {
-	check := a.Tmux.BracketedPaste
-	if openCode {
-		check = a.Tmux.OpenCodeAcceptingPaste
-	}
+// that never enable it fall through to the old timing-based behavior.
+func (a *App) waitForPaneAcceptingPaste(tmuxSession string) {
 	deadline := time.Now().Add(paneReadyTimeout)
 	for {
 		// A transient error (e.g. the window not fully up yet) is not "the
 		// flag is on" — it must keep polling like the flag-is-off case,
 		// not fall through early into pasting against an unready pane.
-		if on, err := check(tmuxSession); err == nil && on {
-			return nil
+		if on, err := a.Tmux.BracketedPaste(tmuxSession); err == nil && on {
+			return
 		}
 		if time.Now().After(deadline) {
-			if openCode {
-				return fmt.Errorf("timed out waiting for OpenCode input; first prompt was not sent")
-			}
-			return nil
+			return
 		}
 		time.Sleep(paneStablePoll)
 	}
@@ -1537,6 +1529,86 @@ func (a *App) waitForCodexComposer(tmuxSession string) error {
 	}
 }
 
+// openCodeDraft reads the last bordered block, which is the composer once
+// its agent/model row has rendered. The draft is between the two padding
+// rows above that row. Earlier blocks can contain submitted messages.
+func openCodeDraft(pane string) (string, bool) {
+	lines := strings.Split(pane, "\n")
+	end := len(lines)
+	for end > 0 && !strings.HasPrefix(strings.TrimSpace(lines[end-1]), "┃") {
+		end--
+	}
+	start := end
+	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "┃") {
+		start--
+	}
+	if end-start < 4 {
+		return "", false
+	}
+	body := func(line string) string {
+		return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "┃"))
+	}
+	if body(lines[start]) != "" || body(lines[end-2]) != "" || body(lines[end-1]) == "" {
+		return "", false
+	}
+	draft := lines[start+1 : end-2]
+	for i, line := range draft {
+		draft[i] = body(line)
+	}
+	return strings.TrimSpace(strings.Join(draft, "\n")), true
+}
+
+func (a *App) waitForOpenCodeDraft(tmuxSession string, ready func(string) bool) bool {
+	deadline := time.Now().Add(paneReadyTimeout)
+	for {
+		if pane, err := a.Tmux.CapturePane(tmuxSession); err == nil {
+			if draft, ok := openCodeDraft(pane); ok && ready(draft) {
+				return true
+			}
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(paneStablePoll)
+	}
+}
+
+func (a *App) startOpenCodeFirstPrompt(tmuxSession, prompt string, autoSubmit bool) error {
+	var initialDraft string
+	// OpenCode enables bracketed paste before the composer is ready. Check
+	// the composer as well, without waiting for unrelated spinners to stop.
+	if !a.waitForOpenCodeDraft(tmuxSession, func(draft string) bool {
+		initialDraft = draft
+		on, err := a.Tmux.OpenCodeAcceptingPaste(tmuxSession)
+		return err == nil && on
+	}) {
+		return fmt.Errorf("timed out waiting for OpenCode's chat input; first prompt was not sent")
+	}
+	if err := a.Tmux.PasteText(tmuxSession, prompt); err != nil {
+		return err
+	}
+	// Long pastes and images may render as a summary instead of literal text.
+	if !a.waitForOpenCodeDraft(tmuxSession, func(draft string) bool {
+		return draft != "" && draft != initialDraft
+	}) {
+		return fmt.Errorf("first prompt did not appear in OpenCode's chat input")
+	}
+	if !autoSubmit {
+		return nil
+	}
+	if err := a.Tmux.PressEnter(tmuxSession); err != nil {
+		return err
+	}
+	// A submitted prompt can remain visible in the transcript. Only check
+	// the composer, and don't resend Enter while submission may be in flight.
+	if !a.waitForOpenCodeDraft(tmuxSession, func(draft string) bool {
+		return draft == "" || draft == initialDraft
+	}) {
+		return fmt.Errorf("couldn't confirm OpenCode submitted the first prompt")
+	}
+	return nil
+}
+
 // StartFirstPrompt waits for a freshly created session's agent pane to
 // finish starting up and types prompt into it. If autoSubmit is true, it
 // waits for the pane to finish re-rendering the typed prompt (a fixed delay
@@ -1555,17 +1627,18 @@ func (a *App) StartFirstPrompt(tmuxSession, prompt string, autoSubmit bool) erro
 			break
 		}
 	}
-	if agent == "codex" {
+	switch agent {
+	case "opencode":
+		return a.startOpenCodeFirstPrompt(tmuxSession, prompt, autoSubmit)
+	case "codex":
 		if err := a.waitForCodexComposer(tmuxSession); err != nil {
 			return err
 		}
-	} else {
+	default:
 		if err := a.waitForPaneReady(tmuxSession); err != nil {
 			return err
 		}
-		if err := a.waitForPaneAcceptingPaste(tmuxSession, agent == "opencode"); err != nil {
-			return err
-		}
+		a.waitForPaneAcceptingPaste(tmuxSession)
 	}
 	if err := a.Tmux.PasteText(tmuxSession, prompt); err != nil {
 		return err
@@ -1580,11 +1653,6 @@ func (a *App) StartFirstPrompt(tmuxSession, prompt string, autoSubmit bool) erro
 		// failed auth attempt. Pressing Enter here would only submit another
 		// one; report the failure instead of compounding it.
 		return fmt.Errorf("pane shows an interactive prompt (%q) after typing the prompt — the agent likely never received it", marker)
-	}
-	// OpenCode keeps the submitted prompt visible in its transcript. A
-	// retry based on that text would submit an empty follow-up.
-	if agent == "opencode" {
-		return a.Tmux.PressEnter(tmuxSession)
 	}
 	return a.pressEnterUntilSubmitted(tmuxSession, prompt)
 }

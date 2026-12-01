@@ -3681,26 +3681,84 @@ func TestOpenCodeLaunchErrorLeavesFirstPromptOutOfShell(t *testing.T) {
 	}
 }
 
-func TestOpenCodeSubmitsFirstPromptOnce(t *testing.T) {
-	a, _, tm := newTestApp(t, map[string]config.Project{})
+func TestOpenCodeChecksFirstPromptSubmission(t *testing.T) {
+	ready := "New session\n  ┃\n  ┃\n  ┃\n  ┃  Build · Model\n  ╹▀▀▀"
+	draft := strings.Replace(ready, "  ┃\n  ┃\n", "  ┃\n  ┃  do the thing\n", 1)
+	transcript := "  ┃\n  ┃  do the thing\n  ┃\nLocal reply\n" + ready
+	for _, tc := range []struct {
+		name, afterEnter string
+		wantError        bool
+	}{
+		{name: "prompt moved to transcript", afterEnter: transcript},
+		{name: "prompt stayed in composer", afterEnter: draft, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, tm := newTestApp(t, nil)
+			if err := a.Store.Put(session.Session{ID: "demo:oc", TmuxSession: "oc", Agent: "opencode"}); err != nil {
+				t.Fatal(err)
+			}
+			tm.seq = map[string][]string{"capture-pane -p -t =oc:^": {ready, draft, tc.afterEnter}}
+			tm.out["display-message -p -t =oc:^ #{pane_current_command}\t#{bracket_paste_flag}"] = "opencode\t1"
+			if err := a.StartFirstPrompt("oc", "do the thing", true); (err != nil) != tc.wantError {
+				t.Fatalf("submission error = %v, want error: %t", err, tc.wantError)
+			}
+			count := 0
+			for _, call := range tm.calls {
+				if slices.Equal(call, []string{"send-keys", "-t", "=oc:^", "Enter"}) {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("sent Enter %d times, want 1", count)
+			}
+		})
+	}
+}
+
+func TestOpenCodeWaitsForFirstPromptComposer(t *testing.T) {
+	a, _, tm := newTestApp(t, nil)
 	if err := a.Store.Put(session.Session{ID: "demo:oc", TmuxSession: "oc", Agent: "opencode"}); err != nil {
 		t.Fatal(err)
 	}
+	capture := "capture-pane -p -t =oc:^"
+	loading := "New session\n  ┃\n  ┃\n  ┃\n  ╹▀▀▀"
+	ready := "New session\n  ┃\n  ┃  Ask anything…\n  ┃\n  ┃  Build · Model\n  ╹▀▀▀"
+	draft := "New session\n  ┃\n  ┃  [Pasted ~3 lines]\n  ┃\n  ┃  Build · Model\n  ╹▀▀▀"
 	tm.seq = map[string][]string{
-		"capture-pane -p -t =oc:^": {"$ opencode", "ready", "ready", "ready", "do the thing", "do the thing", "do the thing", "do the thing\nLocal reply"},
+		capture: {"$ opencode", loading, loading, loading, loading, ready, draft},
 	}
 	tm.out["display-message -p -t =oc:^ #{pane_current_command}\t#{bracket_paste_flag}"] = "opencode\t1"
-	if err := a.StartFirstPrompt("oc", "do the thing", true); err != nil {
+	if err := a.StartFirstPrompt("oc", "line one\nline two\nline three", false); err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	captures := 0
 	for _, call := range tm.calls {
-		if slices.Equal(call, []string{"send-keys", "-t", "=oc:^", "Enter"}) {
-			count++
+		switch strings.Join(call, " ") {
+		case capture:
+			captures++
+		case "load-buffer line one\nline two\nline three":
+			if captures < 6 {
+				t.Fatalf("pasted before OpenCode finished loading after %d captures", captures)
+			}
 		}
 	}
-	if count != 1 {
-		t.Fatalf("sent Enter %d times, want 1", count)
+	if !tm.called("paste-buffer") || tm.called("send-keys") {
+		t.Fatalf("expected a draft without Enter: %v", tm.calls)
+	}
+}
+
+func TestOpenCodeReportsDroppedFirstPromptPaste(t *testing.T) {
+	a, _, tm := newTestApp(t, nil)
+	if err := a.Store.Put(session.Session{ID: "demo:oc", TmuxSession: "oc", Agent: "opencode"}); err != nil {
+		t.Fatal(err)
+	}
+	tm.out["capture-pane -p -t =oc:^"] = "New session\n  ┃\n  ┃\n  ┃\n  ┃  Build · Model\n  ╹▀▀▀"
+	tm.out["display-message -p -t =oc:^ #{pane_current_command}\t#{bracket_paste_flag}"] = "opencode\t1"
+	if err := a.StartFirstPrompt("oc", "do the thing", true); err == nil {
+		t.Fatal("reported success even though the paste never appeared")
+	}
+	if !tm.called("paste-buffer") || tm.called("send-keys") {
+		t.Fatalf("expected a paste attempt without Enter: %v", tm.calls)
 	}
 }
 
