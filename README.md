@@ -16,11 +16,19 @@ A TUI for managing [Claude Code](https://claude.com/claude-code) agent sessions 
 
 ## Install
 
-```bash
-# Homebrew (recommended)
-brew tap erickgnclvs/moomux
-brew install moomux
+Homebrew (recommended). Installing by full name taps and trusts moomux. On macOS it also
+depends on [agent-usage](#agent-usage) from another tap, which Homebrew loads only once trusted:
 
+```bash
+brew trust --formula afitzgerald/agent-usage/agent-usage
+brew install erickgnclvs/moomux/moomux
+brew services start moomux
+brew services start agent-usage
+```
+
+Other methods:
+
+```bash
 # Go (1.26 or newer)
 go install github.com/erickgnclvs/moomux@latest
 
