@@ -145,3 +145,31 @@ func TestHerdrOpenFallsBackWhenCreateFails(t *testing.T) {
 		})
 	}
 }
+
+// Under WSL the tmux server is often started over ssh (from a phone, say),
+// so moomux's frozen env claims SSH_TTY forever; Windows Terminal is a
+// Windows process, invisible to the client's ancestry. The client's env is
+// what says a local emulator is attached.
+func TestLocalClientFromClientEnv(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+
+	withClientEnv(t, map[string]string{"WT_SESSION": "abc"})
+	if !LocalClient() {
+		t.Fatal("Windows Terminal client attached; want local")
+	}
+
+	withClientEnv(t, map[string]string{"WT_SESSION": "abc", "SSH_TTY": "/dev/pts/3"})
+	if LocalClient() {
+		t.Fatal("client is itself an ssh session; want remote")
+	}
+
+	withClientEnv(t, map[string]string{"TERM": "xterm-256color"})
+	if LocalClient() {
+		t.Fatal("no recognized terminal in client env; want remote")
+	}
+
+	withClientEnv(t, nil)
+	if LocalClient() {
+		t.Fatal("client env unreadable and ancestry unknown; want remote")
+	}
+}
