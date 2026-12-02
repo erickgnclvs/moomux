@@ -316,6 +316,12 @@ func TestDeriveNameFromPrompt(t *testing.T) {
 		strings.Repeat("x", 150): strings.Repeat("x", 40),
 		// Stops at the word that would cross 40 rather than splitting it.
 		"refactor authentication middleware internationalization": "refactor-authentication-middleware",
+		// A Linear issue link names the session after the ticket's title,
+		// wherever it sits in the prompt; the number goes in the tab title.
+		"https://linear.app/acme/issue/ENG-42/login-page-crashes-on-safari-after-the-last-update": "login-page-crashes-safari",
+		"look at this\nhttps://linear.app/acme/issue/OPS-12/the-db-is-down please":                "db-down",
+		// No title in the link: the key is all there is.
+		"https://linear.app/acme/issue/OPS-12": "ops-12",
 	}
 	for in, want := range cases {
 		got := deriveNameFromPrompt(in)
@@ -360,6 +366,47 @@ func TestCreateSessionNamesFromPrompt(t *testing.T) {
 		}
 		if !strings.HasPrefix(s.Name, "session-") {
 			t.Fatalf("prompt %q: name = %q, want session-<random>", prompt, s.Name)
+		}
+	}
+
+	// A Linear link is the session's ticket, and its number heads the tab
+	// title from the start rather than after the first status change.
+	link := "https://linear.app/acme/issue/ENG-9025/curry-up-now-offer"
+	tm.calls = nil
+	s, _, err = a.CreateSession(session.CreateRequest{Project: "demo", Agent: "claude", Prompt: "fix " + link + " please"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != "curry-up-now-offer" || s.Ticket != link {
+		t.Fatalf("name, ticket = %q, %q; want curry-up-now-offer, %q", s.Name, s.Ticket, link)
+	}
+	if !slices.ContainsFunc(tm.calls, func(c []string) bool { return slices.Contains(c, "🔥 9025 curry-up-now-offer") }) {
+		t.Fatalf("no tmux call named the window %q: %v", "🔥 9025 curry-up-now-offer", tm.calls)
+	}
+	// A ticket the user typed wins over a link in the prompt.
+	s, _, err = a.CreateSession(session.CreateRequest{Project: "demo", Agent: "claude", Prompt: link, Ticket: "T-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Ticket != "T-1" {
+		t.Fatalf("ticket = %q, want the typed T-1", s.Ticket)
+	}
+}
+
+// Tabs are narrow, so a Linear ticket's number leads the title; a name that
+// already carries it, or a ticket that isn't a Linear issue, is left as is.
+func TestTitleNameShowsTicketNumber(t *testing.T) {
+	a, _, _ := newTestApp(t, gitProject("/repo"))
+	link := "https://linear.app/acme/issue/ENG-9025/curry-up"
+	cases := []struct{ name, ticket, want string }{
+		{"curry-up", link, "🔥 9025 curry-up"},
+		{"eng-9025-curry-up", link, "🔥 eng-9025-curry-up"},
+		{"curry-up", "https://app.asana.com/0/1/2", "🔥 curry-up"},
+		{"curry-up", "", "🔥 curry-up"},
+	}
+	for _, c := range cases {
+		if got := a.titleName(session.Session{Project: "demo", Name: c.name, Ticket: c.ticket}); got != c.want {
+			t.Errorf("titleName(%q, %q) = %q, want %q", c.name, c.ticket, got, c.want)
 		}
 	}
 }

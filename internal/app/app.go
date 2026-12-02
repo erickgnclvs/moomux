@@ -819,13 +819,30 @@ const (
 	promptNameMaxRunes = 40
 )
 
+// linearIssueURL matches a Linear issue link: the issue key and its number,
+// then the title slug Linear appends (optional, so a bare .../issue/ENG-1
+// link works too).
+var linearIssueURL = regexp.MustCompile(`https://linear\.app/[^/\s]+/issue/([A-Za-z0-9]+-(\d+))(?:/([A-Za-z0-9-]+))?`)
+
 // deriveNameFromPrompt names a session after the first line of its prompt:
 // "Add dark mode to the settings page" becomes "add-dark-mode-settings". It
 // keeps the first few words that aren't filler, skipping any token with a
 // "/" in it (usually the path of a dropped-in image), and cuts at a word
 // boundary to stay under promptNameMaxRunes. Empty means nothing usable was
 // left.
+//
+// A Linear issue link anywhere in the prompt wins instead: the ticket is
+// what the session is about, so ".../issue/ENG-42/login-page-crashes-on-..."
+// becomes "login-page-crashes-safari". The number stays out of the name —
+// it is the session's ticket, and titleName puts it in the tab title, the
+// one place that has room for nothing else.
 func deriveNameFromPrompt(prompt string) string {
+	if m := linearIssueURL.FindStringSubmatch(prompt); m != nil {
+		if name := deriveNameFromPrompt(strings.ReplaceAll(m[3], "-", " ")); name != "" {
+			return name
+		}
+		return strings.ToLower(m[1])
+	}
 	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	var words []string
 	runes := 0
@@ -983,6 +1000,10 @@ type CreateReport struct {
 // than flattened into one string.
 func (a *App) CreateSessionReport(req session.CreateRequest) (session.Session, CreateReport, error) {
 	var report CreateReport
+	if req.Ticket == "" {
+		// A Linear link in the prompt is the ticket the session is for.
+		req.Ticket = linearIssueURL.FindString(req.Prompt)
+	}
 	name := req.Name
 	if name == "" && req.Branch == "" {
 		// Named after the prompt here, in the core, rather than by each
@@ -1275,9 +1296,7 @@ func (a *App) createNamedSession(req session.CreateRequest, name string) (sessio
 	trustWorktree(agent, wt)
 	cmd := buildAgentCmd(agent, dangerousVal, req.Model, req.Thinking, req.OpenCodeAgent)
 
-	a.cfgMu.RLock()
-	windowName := a.Cfg.ProjectEmoji(project) + " " + name
-	a.cfgMu.RUnlock()
+	windowName := a.titleName(session.Session{Project: project, Name: name, Ticket: ticket})
 	if err := a.newTmuxSession(tmuxName, wt, agent, cmd, windowName); err != nil {
 		slog.Error("tmux new-session failed", "name", tmuxName, "cwd", wt, "err", err)
 		if proj.UsesWorktree() {
@@ -1772,12 +1791,22 @@ func stripStatusGlyph(name string) string {
 }
 
 // titleName returns s's display name prefixed with its project's emoji, the
-// base (unstatused) form titleGlyph and RenameSession build on.
+// base (unstatused) form titleGlyph and RenameSession build on. A Linear
+// ticket's number goes in front of the name: a terminal tab shows about ten
+// characters, and the number is how a tab is found. A name that already
+// carries it (an older "eng-9025-...") gets no second copy.
+//
+// ponytail: Linear only; Jira/Asana keys when someone tabs by those.
+// A ticket tagged after creation reaches the tab at the next status change.
 func (a *App) titleName(s session.Session) string {
 	a.cfgMu.RLock()
 	emoji := a.Cfg.ProjectEmoji(s.Project)
 	a.cfgMu.RUnlock()
-	return emoji + " " + s.Name
+	name := s.Name
+	if m := linearIssueURL.FindStringSubmatch(s.Ticket); m != nil && !strings.Contains(name, m[2]) {
+		name = m[2] + " " + name
+	}
+	return emoji + " " + name
 }
 
 // titleGlyph prefixes name with a marker for the given status so terminals
