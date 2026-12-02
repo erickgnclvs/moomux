@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -221,5 +222,21 @@ func TestLimitResetsWire(t *testing.T) {
 		if got := string(wire["limit_resets"]); got != tc.want {
 			t.Errorf("%s (%s): limit_resets = %s, want %s", tc.agent, tc.status, got, tc.want)
 		}
+	}
+}
+
+func TestDefaultPathFollowsAgentUsage(t *testing.T) {
+	t.Setenv("MOOMUX_USAGE_FILE", "")
+	t.Setenv("XDG_DATA_HOME", "/xdg")
+	want := "/xdg/agent-usage/usage.json"
+	if runtime.GOOS == "darwin" {
+		want = "/home/Library/Application Support/AgentUsage/usage.json"
+	}
+	if got := DefaultPath("/home"); got != want {
+		t.Errorf("DefaultPath = %q, want %q", got, want)
+	}
+	t.Setenv("XDG_DATA_HOME", "")
+	if got := DefaultPath("/home"); runtime.GOOS != "darwin" && got != "/home/.local/share/agent-usage/usage.json" {
+		t.Errorf("DefaultPath without XDG_DATA_HOME = %q", got)
 	}
 }

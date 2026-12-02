@@ -165,7 +165,7 @@ func TestSettingsClaudeUsageRow(t *testing.T) {
 	}{
 		{&usage.Usage{Status: "ok"}, "", "showing", nil},
 		{nil, usage.NotInstalled, "not set up", []string{"brew install afitzgerald/agent-usage/agent-usage", "brew services start agent-usage"}},
-		{nil, usage.Unreadable, "can't read file", []string{"~/Library/Logs/agent-usage.log"}},
+		{nil, usage.Unreadable, "can't read file", []string{agentUsageLog()}},
 		{nil, usage.Unsupported, "version mismatch", []string{"Update moomux and agent-usage"}},
 		{nil, usage.NoClaude, "no agent login", []string{"Sign in to Claude Code", "5 minutes"}},
 	} {

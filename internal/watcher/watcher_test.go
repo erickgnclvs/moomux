@@ -110,6 +110,10 @@ func TestWatcherMissingDir(t *testing.T) {
 		if len(snap.States) != 0 {
 			t.Fatalf("expected empty snapshot, got %v", snap.States)
 		}
+		// No ~/.claude/sessions yet is a fresh install, not a failure.
+		if snap.Err != nil || snap.Incomplete {
+			t.Fatalf("missing dir reported as an error: err=%v incomplete=%v", snap.Err, snap.Incomplete)
+		}
 	case <-ctx.Done():
 		t.Fatal("timed out")
 	}

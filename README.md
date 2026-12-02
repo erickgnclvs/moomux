@@ -16,12 +16,12 @@ A TUI for managing [Claude Code](https://claude.com/claude-code) agent sessions 
 
 ## Install
 
-Homebrew (recommended). Installing by full name taps and trusts moomux. On macOS it also
-depends on [agent-usage](#agent-usage) from another tap, which Homebrew loads only once trusted:
+Homebrew (recommended), on macOS, Linux and WSL2. moomux depends on
+[agent-usage](#agent-usage) from another tap. Homebrew loads a formula from another tap only
+once you trust it, and installing a formula by full name taps and trusts it, so name both:
 
 ```bash
-brew trust --formula afitzgerald/agent-usage/agent-usage
-brew install erickgnclvs/moomux/moomux
+brew install afitzgerald/agent-usage/agent-usage erickgnclvs/moomux/moomux
 brew services start moomux
 brew services start agent-usage
 ```
@@ -36,7 +36,15 @@ go install github.com/erickgnclvs/moomux@latest
 git clone https://github.com/erickgnclvs/moomux && cd moomux && make install
 ```
 
-Requires `tmux` and `git` on `$PATH`. Each session's agent CLI (`claude`, `codex`, `opencode`, or `antigravity`) must also be on `$PATH`, but only for the agents you use.
+Requires `tmux` and `git` on `$PATH`. Install `sqlite3` for agent database
+features (including OpenCode's prompt history and status fallback). Each
+session's agent CLI (`claude`, `codex`, `opencode`, or `antigravity`) must also
+be on `$PATH`, but only for the agents you use.
+
+**Ubuntu and Windows 11 (WSL2)**: Use Homebrew as above, or install the amd64 or arm64 `.deb` from
+[GitHub Releases](https://github.com/erickgnclvs/moomux/releases). See the
+[Ubuntu and Windows setup](docs/linux-windows.md) for installation, upgrades,
+the optional background service, and a feature matrix.
 
 In the moomux TUI, select **opencode** under **Agent**. With OpenCode v2, **OpenCode agent** lists the project's visible primary agents, including custom agents. Use **← / →** to choose an agent, a **Model**, and an **Effort**. Effort lists the reasoning variants supported by that model. With the model on **default**, moomux uses the agent’s configured model or the project default to list variants. Selecting an effort launches that model and variant together. On the CLI, use `-opencode-agent <id>` and `-model provider/model#variant`. OpenCode v1 offers model discovery only in the moomux form.
 
@@ -44,18 +52,21 @@ Inside OpenCode v2, **Shift+Tab** cycles agents such as Build and Plan. **Ctrl+X
 
 Moomux reads OpenCode v2’s full-screen terminal status from the agent pane. A running turn shows **Working**, a pending approval or question form shows **Needs input**, and an idle client shows **Done**. Closing the tmux session shows **Parked**. If a user pipe already owns the pane, or the client emits no terminal status, moomux estimates activity from the OpenCode database by worktree. That fallback reports **Working** for ten seconds after an update, then **Done**. A live worktree with no recorded status has state `unknown`.
 
-**Agent usage (macOS)**: Homebrew installs [agent-usage](https://github.com/afitzgerald/agent-usage) with moomux, and moomux starts its service on first run. It supplies Claude and Codex usage and the Claude and Codex models and thinking levels in the new-session form; without it, the only choice for either is `default`. See [Agent usage](#agent-usage). With any other install method, install it yourself:
+**Agent usage**: Homebrew installs [agent-usage](https://github.com/afitzgerald/agent-usage) with moomux, and moomux starts its service on first run. It supplies Claude and Codex usage and the Claude and Codex models and thinking levels in the new-session form; without it, the only choice for either is `default`. See [Agent usage](#agent-usage). With any other install method, install it yourself:
 
 ```bash
 brew install afitzgerald/agent-usage/agent-usage
 brew services start agent-usage
 ```
 
-**Linux**: moomux detects the terminal it's running in from environment variables. It opens each session as a **new tab** in GNOME Terminal, Konsole, WezTerm, and kitty (kitty needs `allow_remote_control yes` + `listen_on unix:/tmp/kitty` in `kitty.conf`; without it you get a new window), and as a **new window** in Ghostty, Alacritty, foot, Tilix, and xterm. Other VTE-based terminals (Ptyxis, GNOME Console, Xfce Terminal, ...) open via `gnome-terminal` when it's installed. In anything else — including over SSH — moomux shows a `tmux attach -t <session>` hint instead of failing.
+**Linux**: moomux detects the terminal it's running in from environment variables. It opens each session as a **new tab** in GNOME Terminal, Ptyxis, Konsole, WezTerm, and kitty (kitty needs `allow_remote_control yes` + `listen_on unix:/tmp/kitty` in `kitty.conf`; without it you get a new window), and as a **new window** in Ghostty, Alacritty, foot, Tilix, and xterm. Other VTE-based terminals (GNOME Console, Xfce Terminal, ...) open via `gnome-terminal` when it's installed. In anything else — including over SSH — moomux shows a `tmux attach -t <session>` hint instead of failing.
 
 **macOS permissions**: agents running in moomux sessions get Accessibility and Screen Recording through the `moomux` binary itself (macOS checks the process that started the tmux server, not tmux or your terminal). Grant `$(brew --prefix moomux)/bin/moomux` in System Settings → Privacy & Security, then `brew services restart moomux`. Homebrew releases are signed with a stable certificate, so the grant survives upgrades.
 
-**Windows**: tmux has no native Windows build. Run moomux inside [WSL](https://learn.microsoft.com/windows/wsl/install) — the Linux binary above works as-is. In Windows Terminal, moomux opens a new tab and attaches automatically; in any other terminal it prints a `tmux attach -t <session>` hint instead.
+**Windows**: Run moomux inside WSL2. With Windows Terminal interop enabled,
+moomux opens a new tab in the same distro, opens links in the Windows
+browser, and pastes images and text from the Windows clipboard. The Linux setup guide above
+covers the attach fallback if Windows Terminal is unavailable.
 
 ## Session layout
 
@@ -316,6 +327,8 @@ brew services restart moomux   # after an upgrade
 brew services stop moomux
 ```
 
+The `.deb` includes an optional [systemd user service](docs/linux-windows.md#optional-background-core).
+
 The socket is mode 0600, so only your user can use it. See [SECURITY.md](SECURITY.md) for the trust model, and [the wire protocol](docs/wire-protocol.md) for what crosses the socket.
 
 ## Upgrade
@@ -325,7 +338,7 @@ brew update && brew upgrade moomux                 # Homebrew
 go install github.com/erickgnclvs/moomux@latest    # Go
 ```
 
-On a Homebrew install, press `u` in the TUI when the header shows an update. It runs the two brew commands above and restarts the `brew services` core if one is running. Agent sessions keep running. If you run `moomux serve` yourself, restart it after an upgrade.
+On a Homebrew install, press `u` in the TUI when the header shows an update. It runs the two brew commands above and restarts the `brew services` core if one is running. Agent sessions keep running. On Ubuntu and WSL, [install the new `.deb`](docs/linux-windows.md#upgrade-and-uninstall). If you run `moomux serve` yourself, restart it after an upgrade.
 
 ## Uninstall
 

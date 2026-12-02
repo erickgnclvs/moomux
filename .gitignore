@@ -3,9 +3,11 @@
 .claude/settings.json
 /moomux
 /dist/
+/.build/
 *.test
 *.out
 .DS_Store
 .moomux-panes.toml
 .wt-seed-env-*.log
 /internal/whatsnew/data/whatsnew.md
+/.wt-seed-env.log

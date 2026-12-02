@@ -1,9 +1,7 @@
 version: 2
-
 before:
   hooks:
     - go mod tidy
-
 builds:
   - env:
       - CGO_ENABLED=0
@@ -24,18 +22,36 @@ builds:
     # re-grant. SIGN_P12 / SIGN_PASS come from release.yml.
     hooks:
       post:
-        - cmd: sh -c 'if [ "{{ .Os }}" = darwin ]; then rcodesign sign --p12-file "$SIGN_P12" --p12-password-file "$SIGN_PASS" --binary-identifier io.github.erickgnclvs.moomux "{{ .Path }}"; fi'
+        - cmd: sh -c 'if [ "{{ .Os }}" = darwin ] && [ "{{ .IsSnapshot }}" = false ]; then rcodesign sign --p12-file "$SIGN_P12" --p12-password-file "$SIGN_PASS" --binary-identifier io.github.erickgnclvs.moomux "{{ .Path }}"; fi'
           env:
-            - SIGN_P12={{ .Env.SIGN_P12 }}
-            - SIGN_PASS={{ .Env.SIGN_PASS }}
-
+            - SIGN_P12={{ envOrDefault "SIGN_P12" "" }}
+            - SIGN_PASS={{ envOrDefault "SIGN_PASS" "" }}
 archives:
   - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
-
+nfpms:
+  - package_name: moomux
+    maintainer: Moomux maintainers <109112635+erickgnclvs@users.noreply.github.com>
+    homepage: https://github.com/erickgnclvs/moomux
+    description: Manage agent sessions across Git worktrees and tmux panes.
+    license: MIT
+    formats: [deb]
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
+    section: utils
+    priority: optional
+    dependencies: [git, tmux, sqlite3, procps]
+    suggests: [xdg-utils, wl-clipboard, xclip]
+    contents:
+      - src: packaging/moomux.service
+        dst: /usr/lib/systemd/user/moomux.service
+        file_info:
+          mode: 0644
+      - src: LICENSE
+        dst: /usr/share/doc/moomux/copyright
+        file_info:
+          mode: 0644
 checksum:
   name_template: "checksums.txt"
-
 changelog:
   sort: asc
   filters:
@@ -45,7 +61,6 @@ changelog:
       - "^ci:"
       - Merge pull request
       - Merge branch
-
 brews:
   - name: moomux
     repository:
@@ -62,7 +77,6 @@ brews:
       # Usage and the claude/codex models and thinking levels come from
       # agent-usage; moomux starts its service on first run (startAgentUsage).
       - name: afitzgerald/agent-usage/agent-usage
-        os: mac
     test: |
       system "#{bin}/moomux", "--version"
     install: |

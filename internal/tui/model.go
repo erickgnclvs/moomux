@@ -583,6 +583,10 @@ type Model struct {
 	settingsEditing bool
 	// Version is shown in the bottom-right corner of the footer; empty hides it.
 	Version string
+	// UpdateSteps, set by the front end, is what u shows instead of updating
+	// through Homebrew: a .deb or a build from source can't do that.
+	// DebUpdateSteps and SourceUpdateSteps are the two it uses.
+	UpdateSteps string
 	// Now is the clock usage countdowns are measured against; nil means
 	// time.Now. Pinned by cmd/uishot so its goldens don't drift.
 	Now func() time.Time
@@ -656,6 +660,8 @@ type Model struct {
 	ticketInput             textinput.Model
 	prInput                 textinput.Model
 	promptInput             textarea.Model
+	newFormGeneration       uint64
+	promptPastePending      bool
 	openCodeCatalog         openCodeCatalog
 	openCodeRequest         uint64
 	newFormFocus            int // 0=project selector, 1=nameInput, 2=branchInput, 3=baseBranchInput, 4=promptInput, 5=ticketInput, 6=prInput, 7=agent selector, 8=model selector, 9=thinking selector, 10=open-terminal toggle, 11=auto-submit toggle
@@ -1528,9 +1534,8 @@ func recheckUpdateCmd(current string) tea.Cmd {
 }
 
 // runUpdateCmd runs the same commands the footer/help already tell users to
-// run by hand. Homebrew-only: a go install/git clone build has no
-// self-update path, so this just fails with brew's own error in that case,
-// which flashError surfaces as-is.
+// run by hand. Homebrew-only: other installs set UpdateSteps, and u shows
+// those instead of getting here.
 func runUpdateCmd() tea.Cmd {
 	return func() tea.Msg { return UpdateAppliedMsg{Err: applyUpdate()} }
 }
@@ -1545,7 +1550,8 @@ var brew = func(args ...string) ([]byte, error) {
 // settings and creating sessions, and the new TUI's calls to methods it
 // didn't know yet failed. The restart doesn't touch agent sessions — tmux
 // daemonizes into its own process group, which launchd leaves alone when
-// it stops the job. A service that isn't started stays that way; starting
+// it stops the job; on Linux the core starts tmux in its own systemd scope
+// (tmux.ServerScope), since systemd would otherwise stop the whole unit. A service that isn't started stays that way; starting
 // a daemon the user never asked for isn't an update's call.
 func applyUpdate() error {
 	for _, args := range [][]string{{"update"}, {"upgrade", "moomux"}} {

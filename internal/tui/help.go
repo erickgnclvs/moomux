@@ -38,6 +38,10 @@ func (m *Model) helpGroups() []helpGroup {
 	if m.cfg.SortRecentFirst {
 		reorderDesc = "reorder session (off, see settings)"
 	}
+	updateDesc := "update & relaunch (when a new version is available)"
+	if m.UpdateSteps != "" {
+		updateDesc = "show upgrade instructions"
+	}
 	return []helpGroup{
 		{
 			title: "Sessions",
@@ -94,7 +98,7 @@ func (m *Model) helpGroups() []helpGroup {
 				{"q", "quit"},
 				{"r", "refresh"},
 				{"s", "settings (theme, sort mode, auto-tmux, auto-submit, diff tool)"},
-				{"u", "update & relaunch (when a new version is available)"},
+				{"u", updateDesc},
 			},
 		},
 	}

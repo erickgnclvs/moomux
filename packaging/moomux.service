@@ -1,0 +1,16 @@
+[Unit]
+Description=Moomux background core
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/moomux serve
+WorkingDirectory=%h
+Environment="PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin"
+Restart=on-failure
+RestartSec=2
+# tmux started by the core can be in this unit's cgroup. Its sessions must
+# survive a core restart, just as they do when `moomux serve` runs in a shell.
+KillMode=process
+
+[Install]
+WantedBy=default.target

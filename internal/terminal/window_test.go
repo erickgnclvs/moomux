@@ -2,6 +2,8 @@ package terminal
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -46,35 +48,71 @@ func TestWindowOpenerTerminalAppReturnsManualAttachHint(t *testing.T) {
 	}
 }
 
-func TestWindowOpenerWindowsTerminalArgs(t *testing.T) {
-	t.Setenv("WSL_DISTRO_NAME", "Ubuntu")
+// openArgs detects a terminal from env and returns the args it would run.
+func openArgs(t *testing.T, env map[string]string) []string {
+	t.Helper()
+	opener, ok := detectEnv(func(key string) string { return env[key] }).(*windowOpener)
+	if !ok {
+		t.Fatalf("env %v: detected %#v", env, opener)
+	}
 	fe := &fakeExec{}
-	w := &windowOpener{binary: "wt.exe", args: windowsTerminalArgs, exec: fe.Command}
-	if _, err := w.OpenSession("moomux-foo", "feat/bar"); err != nil {
+	opener.exec = fe.Command
+	if _, err := opener.OpenSession("moomux-foo", "feat/bar"); err != nil {
 		t.Fatal(err)
 	}
-	if fe.binary != "wt.exe" {
-		t.Fatalf("wrong binary: %s", fe.binary)
-	}
+	return fe.args
+}
+
+func TestWindowsTerminalPinsTheDistro(t *testing.T) {
+	wt := map[string]string{"WT_SESSION": "x"}
+	clientUbuntu := map[string]string{"WT_SESSION": "x", "WSL_DISTRO_NAME": "Ubuntu"}
 	// Order matters: wt.exe executes everything after its "--" on the
 	// Windows side, so tmux must sit behind wsl.exe, not next to it.
-	want := []string{"-w", "last", "new-tab", "--title", "feat/bar", "--", "wsl.exe", "-d", "Ubuntu", "-e", "tmux", "attach", "-t", "=moomux-foo"}
-	if !slices.Equal(fe.args, want) {
-		t.Fatalf("args = %q, want %q", fe.args, want)
+	pinned := []string{"-w", "last", "new-tab", "--title", "feat/bar", "--", "wsl.exe", "-d", "Ubuntu", "-e", "tmux", "attach", "-t", "=moomux-foo"}
+	unpinned := []string{"-w", "last", "new-tab", "--title", "feat/bar", "--", "wsl.exe", "-e", "tmux", "attach", "-t", "=moomux-foo"}
+	for _, tc := range []struct {
+		name, own string
+		env       map[string]string
+		want      []string
+	}{
+		// A TUI in a tmux server started by the systemd core has no
+		// WSL_DISTRO_NAME; the client in Windows Terminal does.
+		{"from the client", "", clientUbuntu, pinned},
+		{"from moomux", "Ubuntu", wt, pinned},
+		// No -d flag: wsl.exe falls back to the default distro.
+		{"unknown", "", wt, unpinned},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WSL_DISTRO_NAME", tc.own)
+			if got := openArgs(t, tc.env); !slices.Equal(got, tc.want) {
+				t.Fatalf("args = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
-func TestWindowOpenerWindowsTerminalArgsWithoutDistroName(t *testing.T) {
-	t.Setenv("WSL_DISTRO_NAME", "")
-	fe := &fakeExec{}
-	w := &windowOpener{binary: "wt.exe", args: windowsTerminalArgs, exec: fe.Command}
-	if _, err := w.OpenSession("moomux-foo", "feat/bar"); err != nil {
+func TestPtyxisOpensTabWithoutGNOMETerminal(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	env := map[string]string{"VTE_VERSION": "8000", "PTYXIS_VERSION": "50"}
+	// Flatpak Ptyxis: the variable is set, the command isn't on the host.
+	if got := detectEnv(func(key string) string { return env[key] }); got != nil {
+		t.Fatalf("no ptyxis command, but detected %#v", got)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "ptyxis"), []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// No -d flag: wsl.exe falls back to the default distro.
-	want := []string{"-w", "last", "new-tab", "--title", "feat/bar", "--", "wsl.exe", "-e", "tmux", "attach", "-t", "=moomux-foo"}
-	if !slices.Equal(fe.args, want) {
-		t.Fatalf("args = %q, want %q", fe.args, want)
+	// --title arrived in Ptyxis 48; older ones exit on the unknown option.
+	for version, want := range map[string][]string{
+		"50":    {"--tab", "--title=feat/bar", "--execute", "tmux attach -t '=moomux-foo'"},
+		"48.1":  {"--tab", "--title=feat/bar", "--execute", "tmux attach -t '=moomux-foo'"},
+		"47.4":  {"--tab", "--execute", "tmux attach -t '=moomux-foo'"},
+		"weird": {"--tab", "--execute", "tmux attach -t '=moomux-foo'"},
+	} {
+		env["PTYXIS_VERSION"] = version
+		if got := openArgs(t, env); !slices.Equal(got, want) {
+			t.Errorf("Ptyxis %s: args = %q, want %q", version, got, want)
+		}
 	}
 }
 

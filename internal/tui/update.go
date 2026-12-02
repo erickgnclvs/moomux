@@ -25,6 +25,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// One backend read per pass — see allSessions.
 	m.invalidateSessions()
 	switch msg := msg.(type) {
+	case promptClipboardMsg:
+		return m, m.applyPromptClipboard(msg)
 	case modelFilterCatalogMsg:
 		if msg.request == m.modelFilterRequest && m.mode == ModePickerFilter && !m.filterAgents {
 			selected := m.selectedPickerFilterRow()
@@ -53,6 +55,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.UpdateVersion = msg.Version
+		if m.UpdateSteps != "" {
+			m.updating = false
+			m.busy = false
+			m.setFlash("info", m.updateStepsText())
+			return m, nil
+		}
 		m.setFlash("info", "updating to v"+m.UpdateVersion+"…")
 		return m, runUpdateCmd()
 
@@ -188,7 +196,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.flashKind == "error" {
 			dur = errorFlashDuration
 		}
-		if !m.flashTime.IsZero() && time.Since(m.flashTime) > dur {
+		// Upgrade steps are commands to copy: they stay until a key. So does
+		// "pasting…" until the read ends, since Ctrl+V does nothing until then.
+		sticky := m.showingUpdateSteps() || (m.promptPastePending && m.flash == "pasting…")
+		if !sticky && !m.flashTime.IsZero() && time.Since(m.flashTime) > dur {
 			m.flash = ""
 			m.flashKind = ""
 		}
@@ -580,6 +591,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cancelPoll()
 			return m, tea.Quit
 		}
+		if m.showingUpdateSteps() {
+			m.flash = ""
+		}
 		if m.mode != ModeList && m.mode != ModeHelp && m.mode != ModeMultiView && isOverlayScrollKey(msg) && !m.typingInOverlay(msg) {
 			var cmd tea.Cmd
 			m.overlayViewport, cmd = m.overlayViewport.Update(msg)
@@ -729,6 +743,13 @@ func (m *Model) setNewForm(f newFormState) {
 		m.sessionDialogReturn = ModeMultiView
 	}
 	m.mode = ModeNewForm
+	m.newFormGeneration++
+	// A read still running belongs to the old form; its result is dropped,
+	// so its "pasting…" would never clear.
+	m.promptPastePending = false
+	if m.flash == "pasting…" {
+		m.flash = ""
+	}
 	m.newFormErr = ""
 	m.newFormProjIdx = f.projIdx
 	m.newFormFocus = f.focus
@@ -1001,20 +1022,54 @@ func (m *Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.updating {
 			return m, nil
 		}
-		m.updating = true
-		m.busy = true
 		// The background poll only runs hourly, so nothing cached doesn't
 		// mean up to date — ask GitHub now; UpdateCheckedMsg takes it from
 		// there.
 		if m.UpdateVersion == "" {
+			m.updating = true
+			m.busy = true
 			m.setFlash("info", "checking for updates…")
 			return m, recheckUpdateCmd(m.Version)
 		}
+		if m.UpdateSteps != "" {
+			m.setFlash("info", m.updateStepsText())
+			return m, nil
+		}
+		m.updating = true
+		m.busy = true
 		m.setFlash("info", "updating to v"+m.UpdateVersion+"…")
 		return m, runUpdateCmd()
 	}
 	return m, nil
 }
+
+// DebUpdateSteps is u's text for a .deb install, which can't update itself:
+// apt needs root. The file is named in full: a glob matches nothing outside
+// the download directory, and old and new packages both inside it.
+// daemon-reload picks up a changed unit file; try-restart restarts the user
+// core only if it's running, so the new TUI doesn't connect to the old
+// binary. arch is dpkg's name, which for the released amd64 and arm64 is
+// also Go's. updateStepsText fills in {version}. The backslash keeps the
+// apt command whole at 40 columns, where it would wrap mid-path.
+func DebUpdateSteps(arch string) string {
+	deb := "moomux_{version}_" + arch + ".deb"
+	return "Get " + deb + ", then:\nsudo apt install \\\n  ./" + deb + "\nsystemctl --user daemon-reload\nsystemctl --user try-restart moomux"
+}
+
+// updateStepsText is UpdateSteps for the version on offer.
+func (m *Model) updateStepsText() string {
+	return strings.ReplaceAll(m.UpdateSteps, "{version}", m.UpdateVersion)
+}
+
+// showingUpdateSteps reports whether the flash is u's upgrade steps.
+func (m *Model) showingUpdateSteps() bool {
+	return m.UpdateSteps != "" && m.flash == m.updateStepsText()
+}
+
+// SourceUpdateSteps is u's text for any other install (a release archive,
+// go install, make install), which Homebrew doesn't manage. Both texts stay
+// within the flash's three lines at 40 columns.
+const SourceUpdateSteps = "Not a Homebrew install. Update it\nthe way you installed it: release\narchive, go install, or make install"
 
 // switchProject moves the active project by delta, skipping empty ones —
 // shared by Tab/Shift-Tab and the [/] and H/L alternates.
@@ -1680,8 +1735,8 @@ func (m *Model) updateNewForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case newFormBaseBranchFocus:
 		m.baseBranchInput, cmd = m.baseBranchInput.Update(msg)
 	case newFormPromptFocus:
-		if msg.String() == "ctrl+v" && m.pasteClipboardImage() {
-			break
+		if key.Matches(msg, m.promptInput.KeyMap.Paste) {
+			return m, m.readPromptClipboard()
 		}
 		m.promptInput, cmd = m.promptInput.Update(msg)
 	case newFormTicketFocus:

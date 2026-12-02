@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -134,7 +135,14 @@ func DefaultPath(home string) string {
 	if p := os.Getenv("MOOMUX_USAGE_FILE"); p != "" {
 		return p
 	}
-	return filepath.Join(home, "Library", "Application Support", "AgentUsage", "usage.json")
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", "AgentUsage", "usage.json")
+	}
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(data, "agent-usage", "usage.json")
 }
 
 // Reader re-reads Path when its mtime changes. Not safe for concurrent use;
