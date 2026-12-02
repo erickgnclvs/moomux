@@ -185,7 +185,9 @@ func (c *Client) unresolvedThreads(prURL string) int {
 // into a link without knowing which host it belongs to, and prose references
 // are as likely to name someone else's ticket as this session's. Guessing
 // those is the agent's job in the /tag skill, not the core's.
-var ticketURL = regexp.MustCompile(`https://(?:app\.asana\.com|[A-Za-z0-9-]+\.atlassian\.net/browse|linear\.app)[^\s)>"'\]]*`)
+// A backtick ends the link too (spliced in: a raw string can't hold one),
+// since PR bodies put URLs in inline code.
+var ticketURL = regexp.MustCompile(`https://(?:app\.asana\.com|[A-Za-z0-9-]+\.atlassian\.net/browse|linear\.app)[^\s)>"'\]` + "`" + `]*`)
 
 // ticketIn returns the first ticket link found in a PR's title or body.
 func ticketIn(title, body string) string {
