@@ -308,7 +308,7 @@ For a feature that spans several repositories — one spawned session per repo, 
 
 | Command | What it does |
 |---|---|
-| `moomux tag [-ticket <url>] [-pr <url>]` | Tag the session whose worktree you are in. With no flags it prints the current ticket and PR. Backs `/tag`. |
+| `moomux tag [-ticket <url>] [-pr <url>]` | Tag the session whose worktree you are in. With no flags it prints the current ticket and PR; a flag passed empty (`-ticket ''`) clears that tag. Backs `/tag`. |
 | `moomux park` | Stop tmux and close the terminal tab for the current session, keeping its worktree and branch. Same as `x`. Backs `/kill`. |
 | `moomux reseed` | Re-run the worktree-create [userscripts](#userscripts) for the current session with `MOOMUX_FORCE=1`. Backs `/reseed`. |
 | `moomux serve` | Run the core headless on a unix socket. See [Background core](#background-core). |
