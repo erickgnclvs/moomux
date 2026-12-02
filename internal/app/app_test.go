@@ -316,6 +316,11 @@ func TestDeriveNameFromPrompt(t *testing.T) {
 		strings.Repeat("x", 150): strings.Repeat("x", 40),
 		// Stops at the word that would cross 40 rather than splitting it.
 		"refactor authentication middleware internationalization": "refactor-authentication-middleware",
+		// A Linear issue link names the session after the ticket, wherever
+		// it sits in the prompt.
+		"https://linear.app/acme/issue/ENG-42/login-page-crashes-on-safari-after-the-last-update": "eng-42-login-page",
+		"look at this\nhttps://linear.app/acme/issue/OPS-12/the-db-is-down please":                "ops-12-db-down",
+		"https://linear.app/acme/issue/OPS-12":                                                    "ops-12",
 	}
 	for in, want := range cases {
 		got := deriveNameFromPrompt(in)

@@ -817,7 +817,12 @@ var promptNameFillers = map[string]bool{
 const (
 	promptNameMaxWords = 4
 	promptNameMaxRunes = 40
+	linearTitleWords   = 2
 )
+
+// linearIssueURL matches a Linear issue link: the issue key, then the title
+// slug Linear appends (optional, so a bare .../issue/ENG-1 link works too).
+var linearIssueURL = regexp.MustCompile(`linear\.app/[^/\s]+/issue/([A-Za-z0-9]+-\d+)(?:/([A-Za-z0-9-]+))?`)
 
 // deriveNameFromPrompt names a session after the first line of its prompt:
 // "Add dark mode to the settings page" becomes "add-dark-mode-settings". It
@@ -825,7 +830,21 @@ const (
 // "/" in it (usually the path of a dropped-in image), and cuts at a word
 // boundary to stay under promptNameMaxRunes. Empty means nothing usable was
 // left.
+//
+// A Linear issue link anywhere in the prompt wins instead: the ticket is
+// what the session is about, so ".../issue/ENG-42/login-page-crashes-on-..."
+// becomes "eng-42-login-page" — the key, then a couple of title words.
 func deriveNameFromPrompt(prompt string) string {
+	if m := linearIssueURL.FindStringSubmatch(prompt); m != nil {
+		name := strings.ToLower(m[1])
+		for i, w := range strings.Split(deriveNameFromPrompt(strings.ReplaceAll(m[2], "-", " ")), "-") {
+			if i == linearTitleWords || w == "" || utf8.RuneCountInString(name+"-"+w) > promptNameMaxRunes {
+				break
+			}
+			name += "-" + w
+		}
+		return name
+	}
 	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
 	var words []string
 	runes := 0
