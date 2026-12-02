@@ -193,9 +193,18 @@ func ptyxisOpener(version string) TerminalOpener {
 // moomux usually runs inside a long-lived tmux session, so a process
 // started during a mosh connection still claims to be remote hours later,
 // when the human is sitting at a local window. The attached client's
-// ancestry is the answer that updates.
+// ancestry is the answer that updates — or, where ancestry can't see the
+// emulator (Windows Terminal under WSL is a Windows process), the client's
+// own env: a recognized terminal there and no SSH_TTY/MOSHI_CLIENT.
 func LocalClient() bool {
-	return os.Getenv("TMUX") != "" && detectFromProcessTree() != nil
+	if os.Getenv("TMUX") == "" {
+		return false
+	}
+	if detectFromProcessTree() != nil {
+		return true
+	}
+	getenv, ok := attachedClientEnv()
+	return ok && getenv("SSH_TTY") == "" && getenv("MOSHI_CLIENT") == "" && detectEnv(getenv) != nil
 }
 
 // fallback is used when no terminal emulator was identified by env vars. If
