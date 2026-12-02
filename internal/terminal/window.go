@@ -145,23 +145,24 @@ func terminalAppArgs(title, tmuxSession string) []string {
 // WSLENV), but wt.exe executes the command after "--" on the *Windows* side,
 // where tmux doesn't exist — Windows fails the launch with "the system
 // cannot find the file specified". Route it back into the distro through
-// wsl.exe, pinning the distro moomux is running in when WSL names it.
+// wsl.exe, pinning distro (the one moomux runs in) when it is known.
 // -e (not wsl.exe's own "--") execs tmux directly: "--" hands the command
 // to the user's default shell, and zsh equals-expands the "=" that pins
 // the session name, killing the tab with "=moomux-... not found".
-func windowsTerminalArgs(title, tmuxSession string) []string {
-	// -w last lands the tab in the most recently used window instead of
-	// spawning a new one per session; wt creates a window when none exists.
-	args := []string{"-w", "last", "new-tab"}
-	if title != "" {
-		args = append(args, "--title", title)
+func windowsTerminalArgs(distro string) argBuilder {
+	return func(title, tmuxSession string) []string {
+		// -w last lands the tab in the most recently used window instead of
+		// spawning a new one per session; wt creates a window when none exists.
+		args := []string{"-w", "last", "new-tab"}
+		if title != "" {
+			args = append(args, "--title", title)
+		}
+		args = append(args, "--", "wsl.exe")
+		if distro != "" {
+			args = append(args, "-d", distro)
+		}
+		return append(args, "-e", "tmux", "attach", "-t", tmuxSession)
 	}
-	args = append(args, "--", "wsl.exe")
-	if distro := os.Getenv("WSL_DISTRO_NAME"); distro != "" {
-		args = append(args, "-d", distro)
-	}
-	args = append(args, "-e", "tmux", "attach", "-t", tmuxSession)
-	return args
 }
 
 // gnomeTerminalArgs opens the session as a new tab in the last-opened
@@ -174,6 +175,17 @@ func gnomeTerminalArgs(title, tmuxSession string) []string {
 	}
 	args = append(args, "--", "tmux", "attach", "-t", tmuxSession)
 	return args
+}
+
+func ptyxisArgs(withTitle bool) argBuilder {
+	return func(title, tmuxSession string) []string {
+		args := []string{"--tab"}
+		if withTitle && title != "" {
+			args = append(args, "--title="+title)
+		}
+		// --execute takes one shell-quoted command line.
+		return append(args, "--execute", "tmux attach -t "+shellQuote(tmuxSession))
+	}
 }
 
 // konsoleArgs opens the session as a new tab in an existing Konsole window

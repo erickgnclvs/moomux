@@ -387,14 +387,14 @@ func newApp() (*app.App, error) {
 }
 
 // startAgentUsage starts agent-usage's Homebrew service once, the first time
-// moomux finds it installed (moomux's formula depends on it on macOS) but its
+// moomux finds it installed (moomux's formula depends on it) but its
 // file not yet written. Homebrew installs a dependency but can't start its
 // service, and until it runs there is no usage and no model or thinking list.
 // marker records the attempt, so a service the user later stops on purpose
 // stays stopped. Best-effort and in the background: a failure only logs, and
 // leaves no marker, so the next launch tries again.
 func startAgentUsage(path, marker string) {
-	if !agentUsageNeedsStart(runtime.GOOS, path, marker, exec.LookPath) {
+	if !agentUsageNeedsStart(runtime.GOOS, systemdRunning(), path, marker, exec.LookPath) {
 		return
 	}
 	go func() {
@@ -402,10 +402,20 @@ func startAgentUsage(path, marker string) {
 			slog.Warn("brew services start agent-usage failed", "err", err, "output", strings.TrimSpace(string(out)))
 			return
 		}
-		if err := os.WriteFile(marker, nil, 0o644); err != nil {
+		if err := recordAgentUsageStart(marker); err != nil {
 			slog.Warn("record agent-usage start", "err", err)
 		}
 	}()
+}
+
+// recordAgentUsageStart writes startAgentUsage's marker. A fresh install has
+// no config dir until a project is added, and without the marker every
+// launch would start the service again.
+func recordAgentUsageStart(marker string) error {
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o644)
 }
 
 // agentUsageMarker is startAgentUsage's marker, next to config.toml.
@@ -413,11 +423,13 @@ func agentUsageMarker() string {
 	return filepath.Join(filepath.Dir(config.DefaultPath()), "agent-usage-started")
 }
 
-// agentUsageNeedsStart is startAgentUsage's check: macOS, never started
-// before (no marker), no usage file yet, and both agent-usage and brew on
-// PATH.
-func agentUsageNeedsStart(goos, path, marker string, lookPath func(string) (string, error)) bool {
-	if goos != "darwin" {
+// agentUsageNeedsStart is startAgentUsage's check: macOS, or Linux with
+// systemd running (brew services needs it; WSL often lacks it), never
+// started before (no marker), no usage file yet, and agent-usage installed
+// by the same Homebrew as brew. agent-usage installed some other way isn't
+// a brew service, and starting one would fail on every launch.
+func agentUsageNeedsStart(goos string, systemd bool, path, marker string, lookPath func(string) (string, error)) bool {
+	if goos != "darwin" && (goos != "linux" || !systemd) {
 		return false
 	}
 	for _, f := range []string{path, marker} {
@@ -425,12 +437,18 @@ func agentUsageNeedsStart(goos, path, marker string, lookPath func(string) (stri
 			return false
 		}
 	}
-	for _, bin := range []string{"agent-usage", "brew"} {
-		if _, err := lookPath(bin); err != nil {
-			return false
-		}
+	agentUsage, err := lookPath("agent-usage")
+	if err != nil {
+		return false
 	}
-	return true
+	brew, err := lookPath("brew")
+	return err == nil && filepath.Dir(agentUsage) == filepath.Dir(brew)
+}
+
+// systemdRunning is sd_booted(3): systemd is the init system.
+func systemdRunning() bool {
+	_, err := os.Stat("/run/systemd/system")
+	return err == nil
 }
 
 // setupLogging points slog at ~/.local/share/moomux/moomux.log. It must run
@@ -810,7 +828,6 @@ func run() error {
 	// Before the branch: both paths render a TUI, and a TUI that logs to
 	// stderr writes over its own alt screen.
 	setupLogging()
-	startAgentUsage(usage.DefaultPath(home), agentUsageMarker())
 
 	if c, cfg, agentOptions, err := connect(ipc.DefaultSocket(home)); err == nil {
 		// Both of these are about the terminal *this* process is sitting
@@ -830,6 +847,9 @@ func run() error {
 		return err
 	}
 	go a.EmptyTrash()
+	// Only as the core: a TUI attached to `moomux serve` leaves this to it,
+	// or both could run brew services start at once.
+	startAgentUsage(usage.DefaultPath(home), agentUsageMarker())
 	cfg, cfgPath := a.Cfg, a.CfgPath
 	// Shared across both prompts: a fresh bufio.Reader per prompt can read
 	// ahead past its own newline, silently discarding a fast/pasted second
@@ -908,6 +928,7 @@ func runProgram(cfg *config.Config, core tui.Backend, agentOptions []config.Agen
 	tui.ApplySettings(cfg)
 	m := tui.New(cfg, b, agentOptions, statusCh, cancel)
 	m.Version = version
+	m.UpdateSteps = updateSteps()
 	m.Nudge = src.Nudge
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
@@ -932,6 +953,47 @@ func runProgram(cfg *config.Config, core tui.Backend, agentOptions []config.Agen
 	return nil
 }
 
+// updateSteps is what u shows instead of updating, or "" for a Homebrew
+// install, the only kind that can update itself.
+func updateSteps() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	// Homebrew's bin/moomux is a symlink into the Cellar.
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return updateStepsFor(runtime.GOOS, exe, "/var/lib/dpkg/info")
+}
+
+func updateStepsFor(goos, exe, dpkgInfo string) string {
+	switch {
+	case isDebianInstall(goos, exe, dpkgInfo):
+		return tui.DebUpdateSteps(runtime.GOARCH)
+	case strings.Contains(exe, "/Cellar/moomux/"):
+		return ""
+	default:
+		return tui.SourceUpdateSteps
+	}
+}
+
+// isDebianInstall reports whether exe is the .deb's binary. dpkg's file list
+// is checked as well, so a binary copied into /usr/bin by hand isn't taken
+// for a package; it is "moomux:<arch>.list" if the package ever goes
+// Multi-Arch.
+func isDebianInstall(goos, exe, dpkgInfo string) bool {
+	if goos != "linux" || exe != "/usr/bin/moomux" {
+		return false
+	}
+	for _, pattern := range []string{"moomux.list", "moomux:*.list"} {
+		if m, _ := filepath.Glob(filepath.Join(dpkgInfo, pattern)); len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // coreRestartTimeout bounds how long a relaunch waits for a restarted core.
 const coreRestartTimeout = 15 * time.Second
 
@@ -948,6 +1010,53 @@ func waitForCore(sock string, timeout time.Duration) {
 	}
 }
 
+// isSystemdService reports whether systemd started this process as a unit.
+// INVOCATION_ID alone isn't enough: every descendant of a unit inherits it,
+// including shells in GNOME Terminal (itself a user unit), where a
+// hand-run `moomux serve` isn't a service.
+func isSystemdService(invocationID, parent string) bool {
+	return invocationID != "" && parent == "systemd"
+}
+
+// parentComm is the parent process's name on Linux, or "".
+func parentComm() string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", os.Getppid()))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// loginShellPath returns PATH as the user's interactive login shell sets
+// it, or "" if that fails. prefix (a scope command line, or nil) runs first. Interactive, because nvm and Homebrew usually set
+// PATH in ~/.bashrc or ~/.zshrc. Startup files may print or hang, so the
+// value is marked and the shell gets a few seconds.
+func loginShellPath(prefix []string, shell string) string {
+	if shell == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	argv := append(slices.Clone(prefix), shell, "-lic", `printf '\n__MOOMUX_PATH__=%s\n' "$PATH"`)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = time.Second
+	out, _ := cmd.Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if p, ok := strings.CutPrefix(line, "__MOOMUX_PATH__="); ok {
+			return p
+		}
+	}
+	return ""
+}
+
+// scopeWorks reports whether scope can run a command. A hung user bus must
+// not keep the core from ever serving, hence the timeout.
+func scopeWorks(scope []string, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return exec.CommandContext(ctx, scope[0], append(scope[1:], "true")...).Run() == nil
+}
+
 // runServe implements `moomux serve`: expose the orchestration core on a
 // unix socket so a second front end (the TUI over -socket, or a native app)
 // can drive it without linking any of this.
@@ -958,12 +1067,46 @@ func runServe(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	usagePath := usage.DefaultPath(home)
+	systemd := isSystemdService(os.Getenv("INVOCATION_ID"), parentComm())
+	pathReady := make(chan struct{})
+	if systemd {
+		// Restarting the unit (`u`, an upgrade) must not take tmux with it.
+		// Tried once: where scopes can't be made (no user bus, say), plain
+		// tmux beats failing every new session.
+		scope := []string{"systemd-run", "--user", "--scope", "--quiet", "--collect"}
+		if scopeWorks(scope, 3*time.Second) {
+			tmux.ServerScope = scope
+		}
+		// The unit's fixed PATH misses agents installed through nvm, npm or
+		// Homebrew. Take the PATH the user's shell sets up, as a terminal
+		// would: alongside newApp, so slow startup files cost less, and in
+		// the scope, so anything they start isn't the unit's. The socket
+		// opens only after it: a session created on the unit's PATH would
+		// report an nvm- or brew-installed agent as missing. loginShellPath's
+		// timeout bounds the wait. agent-usage and brew may be on that PATH
+		// only, so look for them after it.
+		go func(scope []string) {
+			if p := loginShellPath(scope, os.Getenv("SHELL")); p != "" {
+				os.Setenv("PATH", p+string(os.PathListSeparator)+os.Getenv("PATH"))
+			} else {
+				slog.Warn("login shell PATH lookup failed; agents use the unit's PATH", "shell", os.Getenv("SHELL"))
+			}
+			close(pathReady)
+			startAgentUsage(usagePath, agentUsageMarker())
+		}(tmux.ServerScope)
+	} else {
+		close(pathReady)
+	}
 	a, err := newApp()
 	if err != nil {
 		return err
 	}
 	go a.EmptyTrash()
-	startAgentUsage(usage.DefaultPath(home), agentUsageMarker())
+	if !systemd {
+		startAgentUsage(usagePath, agentUsageMarker())
+	}
+	<-pathReady
 	ln, err := ipc.Listen(*sock)
 	if err != nil {
 		return err

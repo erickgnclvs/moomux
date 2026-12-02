@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -173,6 +174,16 @@ var settingsRows = []settingsRow{
 // fix printed under the list. Keyed by sessionview.Snapshot.UsageSetup.
 type usageHelp struct{ value, fix string }
 
+// agentUsageLog is where agent-usage's brew service logs: a file on macOS,
+// the systemd journal on Linux, under sh.brew.agent-usage, or
+// homebrew.agent-usage when an older Homebrew installed the unit.
+func agentUsageLog() string {
+	if runtime.GOOS == "darwin" {
+		return "~/Library/Logs/agent-usage.log"
+	}
+	return "journalctl --user -u '*.agent-usage'"
+}
+
 func usageStatus(m *Model) usageHelp {
 	if m.usage != nil || m.codexUsage != nil {
 		return usageHelp{value: "showing"}
@@ -183,12 +194,11 @@ func usageStatus(m *Model) usageHelp {
 			"brew install afitzgerald/agent-usage/agent-usage\n" +
 			"brew services start agent-usage"}
 	case usage.Unreadable:
-		return usageHelp{"can't read file", "agent-usage's file is unreadable. Check its log:\n" +
-			"~/Library/Logs/agent-usage.log"}
+		return usageHelp{"can't read file", "agent-usage's file is unreadable. Check its log:\n" + agentUsageLog()}
 	case usage.Unsupported:
 		return usageHelp{"version mismatch", "Update moomux and agent-usage; their versions don't match."}
 	case usage.NoClaude:
-		return usageHelp{"no agent login", "Sign in to Claude Code or Codex on this Mac, then wait ~5 minutes."}
+		return usageHelp{"no agent login", "Sign in to Claude Code or Codex on this machine, then wait ~5 minutes."}
 	}
 	// A core too old to say why.
 	return usageHelp{value: "not available"}

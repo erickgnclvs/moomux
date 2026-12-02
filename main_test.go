@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/ipc"
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/tmux"
+	"github.com/erickgnclvs/moomux/internal/tui"
 	"github.com/erickgnclvs/moomux/internal/watcher"
 )
 
@@ -429,20 +431,47 @@ func TestAgentUsageNeedsStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	noMarker := filepath.Join(t.TempDir(), "agent-usage-started")
+	elsewhere := func(b string) (string, error) {
+		if b == "agent-usage" {
+			return "/usr/local/bin/agent-usage", nil
+		}
+		return "/bin/" + b, nil
+	}
 	for _, tc := range []struct {
-		name, goos, path, marker string
-		lookPath                 func(string) (string, error)
-		want                     bool
+		name, goos   string
+		systemd      bool
+		path, marker string
+		lookPath     func(string) (string, error)
+		want         bool
 	}{
-		{"mac, installed, never ran", "darwin", missing, noMarker, found, true},
-		{"linux", "linux", missing, noMarker, found, false},
-		{"already writing", "darwin", present, noMarker, found, false},
-		{"started once before (user may have stopped it)", "darwin", missing, present, found, false},
-		{"agent-usage not installed", "darwin", missing, noMarker, notFound("agent-usage"), false},
-		{"no brew", "darwin", missing, noMarker, notFound("brew"), false},
+		{"mac, installed, never ran", "darwin", false, missing, noMarker, found, true},
+		{"linux, installed, never ran", "linux", true, missing, noMarker, found, true},
+		{"linux without systemd (WSL default)", "linux", false, missing, noMarker, found, false},
+		{"agent-usage not from this Homebrew", "linux", true, missing, noMarker, elsewhere, false},
+		{"windows", "windows", true, missing, noMarker, found, false},
+		{"already writing", "darwin", false, present, noMarker, found, false},
+		{"started once before (user may have stopped it)", "darwin", false, missing, present, found, false},
+		{"agent-usage not installed", "darwin", false, missing, noMarker, notFound("agent-usage"), false},
+		{"no brew", "darwin", false, missing, noMarker, notFound("brew"), false},
 	} {
-		if got := agentUsageNeedsStart(tc.goos, tc.path, tc.marker, tc.lookPath); got != tc.want {
+		if got := agentUsageNeedsStart(tc.goos, tc.systemd, tc.path, tc.marker, tc.lookPath); got != tc.want {
 			t.Errorf("%s: agentUsageNeedsStart = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIsSystemdService(t *testing.T) {
+	for _, tc := range []struct {
+		invocationID, parent string
+		want                 bool
+	}{
+		{"abc", "systemd", true},
+		// GNOME Terminal is a user unit, so its shells inherit INVOCATION_ID.
+		{"abc", "bash", false},
+		{"", "systemd", false},
+	} {
+		if got := isSystemdService(tc.invocationID, tc.parent); got != tc.want {
+			t.Errorf("isSystemdService(%q, %q) = %v, want %v", tc.invocationID, tc.parent, got, tc.want)
 		}
 	}
 }
@@ -529,5 +558,112 @@ func TestOpenCodeActivityAcrossSchemas(t *testing.T) {
 	}
 	if !slices.Contains(rows, "/wt/new|3") || !slices.Contains(rows, "/wt/old|1") {
 		t.Fatalf("activity rows = %v", rows)
+	}
+}
+
+func TestRecordAgentUsageStartCreatesConfigDir(t *testing.T) {
+	// A fresh install: no ~/.config/moomux yet.
+	marker := filepath.Join(t.TempDir(), "config", "moomux", "agent-usage-started")
+	if err := recordAgentUsageStart(marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("marker not written: %v", err)
+	}
+}
+
+func TestIsDebianInstall(t *testing.T) {
+	dpkg := t.TempDir()
+	empty := t.TempDir()
+	multiArch := t.TempDir()
+	for dir, name := range map[string]string{dpkg: "moomux.list", multiArch: "moomux:arm64.list"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, goos, exe, dpkg string
+		want                  bool
+	}{
+		{"packaged", "linux", "/usr/bin/moomux", dpkg, true},
+		{"Multi-Arch list name", "linux", "/usr/bin/moomux", multiArch, true},
+		{"copied into /usr/bin by hand", "linux", "/usr/bin/moomux", empty, false},
+		{"elsewhere on PATH", "linux", "/home/linuxbrew/.linuxbrew/bin/moomux", dpkg, false},
+		{"macOS", "darwin", "/usr/bin/moomux", dpkg, false},
+	} {
+		if got := isDebianInstall(tc.goos, tc.exe, tc.dpkg); got != tc.want {
+			t.Errorf("%s: isDebianInstall = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLoginShellPath(t *testing.T) {
+	shell := filepath.Join(t.TempDir(), "fakeshell")
+	// Stands in for `$SHELL -lic CMD`: startup files print a banner and
+	// extend PATH before CMD runs.
+	if err := os.WriteFile(shell, []byte(
+		"#!/bin/sh\necho 'Welcome!'\nPATH=/from/rc:$PATH\neval \"$2\"\necho trailing\n",
+	), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got := loginShellPath(nil, shell)
+	if !strings.HasPrefix(got, "/from/rc:") || strings.Contains(got, "\n") {
+		t.Fatalf("loginShellPath = %q, want the shell's PATH", got)
+	}
+	// Under systemd the shell runs inside a scope command line.
+	dir := t.TempDir()
+	scope, log := filepath.Join(dir, "scope"), filepath.Join(dir, "log")
+	if err := os.WriteFile(scope, []byte("#!/bin/sh\necho \"$*\" > \""+log+"\"\nshift\nexec \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := loginShellPath([]string{scope, "--user"}, shell); !strings.HasPrefix(got, "/from/rc:") {
+		t.Fatalf("through the scope: %q", got)
+	}
+	if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), "--user "+shell+" -lic ") {
+		t.Fatalf("scope ran %q, want the shell inside it", b)
+	}
+	if got := loginShellPath(nil, ""); got != "" {
+		t.Fatalf("no shell: %q", got)
+	}
+	if got := loginShellPath(nil, filepath.Join(t.TempDir(), "missing")); got != "" {
+		t.Fatalf("missing shell: %q", got)
+	}
+}
+
+// A hung user bus must not hold up the core forever.
+func TestScopeWorksTimesOut(t *testing.T) {
+	hang := filepath.Join(t.TempDir(), "hang")
+	if err := os.WriteFile(hang, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if scopeWorks([]string{hang}, 200*time.Millisecond) {
+		t.Fatal("a hung scope counted as working")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("probe took %v", d)
+	}
+	if !scopeWorks([]string{"env"}, 5*time.Second) {
+		t.Fatal("a working scope was rejected")
+	}
+}
+
+func TestUpdateStepsFor(t *testing.T) {
+	dpkg := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dpkg, "moomux.list"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, goos, exe, want string
+	}{
+		{".deb", "linux", "/usr/bin/moomux", tui.DebUpdateSteps(runtime.GOARCH)},
+		{"Homebrew on macOS", "darwin", "/opt/homebrew/Cellar/moomux/0.6.110/bin/moomux", ""},
+		{"Homebrew on Linux", "linux", "/home/linuxbrew/.linuxbrew/Cellar/moomux/0.6.110/bin/moomux", ""},
+		{"go install", "linux", "/home/u/go/bin/moomux", tui.SourceUpdateSteps},
+		{"make install", "darwin", "/Users/u/.local/bin/moomux", tui.SourceUpdateSteps},
+	} {
+		if got := updateStepsFor(tc.goos, tc.exe, dpkg); got != tc.want {
+			t.Errorf("%s: updateStepsFor = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

@@ -28,12 +28,25 @@ type Runner interface {
 
 type execRunner struct{}
 
+// ServerScope, when set, prefixes new-session, the one command here that
+// can start a tmux server, whenever no server is running yet. A core that systemd runs sets it to a
+// `systemd-run --user --scope` command line, so the server and every agent
+// in it live in their own scope: stopping or restarting the core's unit
+// otherwise kills its whole cgroup, tmux included (Homebrew's Linux units
+// can't set KillMode=process).
+var ServerScope []string
+
 func (execRunner) Run(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 	// -u on every call: a core with no UTF-8 locale (launchd, brew services)
 	// otherwise gets sanitised output, e.g. non-ASCII pane paths as "_".
-	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-u"}, args...)...)
+	argv := append([]string{"tmux", "-u"}, args...)
+	if len(args) > 0 && args[0] == "new-session" && len(ServerScope) > 0 &&
+		exec.CommandContext(ctx, "tmux", "-u", "list-sessions").Run() != nil {
+		argv = append(slices.Clone(ServerScope), argv...)
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	// A bare `tmux` command with no live server spawns one, and that server
 	// inherits this process's cwd as its permanent launch directory — used
 	// as tmux's silent fallback whenever a session's own -c doesn't stick

@@ -1,0 +1,54 @@
+name: Ubuntu package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "v2.20.2"
+          args: release --snapshot --clean
+      - name: Install on supported Ubuntu LTS releases
+        run: |
+          for ubuntu in 24.04 26.04; do
+            docker run --rm --mount "type=bind,source=$PWD/dist,target=/packages,readonly" \
+              -e DEBIAN_FRONTEND=noninteractive "ubuntu:$ubuntu" sh -ec '
+                apt-get update
+                apt-get install -y --no-install-recommends /packages/moomux_*_"$(dpkg --print-architecture)".deb
+                moomux --version
+                tmux -V
+                sqlite3 -version
+                test -f /usr/lib/systemd/user/moomux.service
+                apt-get remove -y moomux
+                test ! -e /usr/bin/moomux
+                test ! -e /usr/lib/systemd/user/moomux.service
+              '
+          done
+      - name: Verify that restarting the user service preserves live sessions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/moomux_*_"$(dpkg --print-architecture)".deb
+          uid=$(id -u)
+          sudo systemctl start "user@$uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          python3 scripts/check-user-service.py

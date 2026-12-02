@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"github.com/aymanbagabas/go-osc52/v2"
+	"github.com/erickgnclvs/moomux/internal/wsl"
 )
 
 // Open launches rawURL in the user's default browser. rawURL is rejected
@@ -30,6 +31,17 @@ func Open(rawURL string) error {
 	case "windows":
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
 	default:
+		if wsl.Active() && !Remote() {
+			_, err := wsl.PowerShell(`$p = [Diagnostics.ProcessStartInfo]::new([Console]::In.ReadToEnd())
+$p.UseShellExecute = $true
+[void][Diagnostics.Process]::Start($p)`, rawURL)
+			// Fall back only when Windows interop is off. Any other failure
+			// may come after the Windows browser opened (a timeout), and
+			// xdg-open would open the link twice and hide the real error.
+			if !wsl.InteropOff(err) || (os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "") {
+				return err
+			}
+		}
 		cmd = exec.Command("xdg-open", rawURL)
 	}
 	if err := cmd.Start(); err != nil {
@@ -61,10 +73,7 @@ func Remote() bool {
 	return os.Getenv("SSH_TTY") != "" || os.Getenv("MOSHI_CLIENT") != ""
 }
 
-// Copy writes text to the user's local clipboard via an OSC 52 escape
-// sequence. Unlike a click on a link, this isn't affected by the app's
-// mouse-tracking mode — it's just data the terminal reads off the pty and
-// forwards to the real clipboard, even over SSH/tmux.
+// Copy sends OSC 52 to the viewing terminal, even over SSH and tmux.
 func Copy(text string) error {
 	_, err := osc52.New(text).WriteTo(os.Stdout)
 	return err

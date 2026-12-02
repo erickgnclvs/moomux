@@ -4,6 +4,7 @@ package watcher
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -118,6 +119,12 @@ func (w *DirWatcher) tick(ctx context.Context, out chan<- Snapshot) {
 	defer w.tickMu.Unlock()
 	snap := Snapshot{PollTime: time.Now()}
 	states, readErr, parseErr := w.scanner.scan(w.Dir, w.Transcripts)
+	if os.IsNotExist(readErr) {
+		// Claude Code hasn't run here yet: no sessions, not an error.
+		snap.States = map[string]State{}
+		send(ctx, out, snap)
+		return
+	}
 	if readErr != nil {
 		snap.States = map[string]State{}
 		snap.Err = fmt.Errorf("read %s: %w", w.Dir, readErr)

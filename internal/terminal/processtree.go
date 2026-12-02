@@ -126,6 +126,7 @@ var terminalMatches = []terminalMatch{
 	{[]string{"alacritty"}, func() TerminalOpener { return &windowOpener{binary: "alacritty", args: alacrittyArgs} }},
 	{[]string{"konsole"}, func() TerminalOpener { return &windowOpener{binary: "konsole", args: konsoleArgs} }},
 	{[]string{"gnome-terminal-server"}, func() TerminalOpener { return &windowOpener{binary: "gnome-terminal", args: gnomeTerminalArgs} }},
+	{[]string{"ptyxis", "ptyxis-agent"}, func() TerminalOpener { return ptyxisOpener("") }},
 	{[]string{"xterm"}, func() TerminalOpener { return &windowOpener{binary: "xterm", args: xtermArgs} }},
 }
 

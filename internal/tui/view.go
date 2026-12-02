@@ -735,14 +735,15 @@ func (m *Model) hintRowWithVersion(hint string, width int) string {
 // so hintRowWithVersion can fall back as terminal width shrinks instead of
 // truncating mid-word. Only one candidate when there's no update to report.
 func (m *Model) versionCandidates() []string {
+	current := "v" + m.Version
 	if m.UpdateVersion == "" {
-		return []string{"v" + m.Version}
+		return []string{current}
 	}
-	return []string{
-		"v" + m.Version + " → v" + m.UpdateVersion + " (u to update)",
-		"v" + m.Version + " → v" + m.UpdateVersion,
-		"v" + m.Version,
+	available := current + " → v" + m.UpdateVersion
+	if m.UpdateSteps != "" {
+		return []string{available + " (u for steps)", available + " (u: steps)", available, current}
 	}
+	return []string{available + " (u to update)", available, current}
 }
 
 // flashLine renders the current flash message styled by kind (or "" if
@@ -765,5 +766,10 @@ func (m *Model) flashLine(width int) string {
 	// useful half is at the end. Capped at flashMaxLines so a pathological
 	// one can't push the list off the screen; both callers measure the
 	// rendered height, so the extra rows are accounted for.
-	return flashStyle.Width(width).MaxHeight(flashMaxLines).Render(prefix + m.flash)
+	// u's upgrade steps are known text, and every line is a command to copy.
+	maxLines := flashMaxLines
+	if m.showingUpdateSteps() {
+		maxLines = 0
+	}
+	return flashStyle.Width(width).MaxHeight(maxLines).Render(prefix + m.flash)
 }

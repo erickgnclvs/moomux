@@ -26,6 +26,14 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_CONFIG_HOME", dir)
+	// These pick the clipboard and link paths (WSL, SSH, a desktop session).
+	// Left set, a run inside WSL or over SSH takes the real path instead of
+	// the stubbed one. Tests that need one set it with t.Setenv.
+	for _, key := range []string{"SSH_TTY", "MOSHI_CLIENT", "WAYLAND_DISPLAY", "DISPLAY"} {
+		os.Unsetenv(key)
+	}
+	// Empty, not unset: unset, wsl.Active asks the kernel.
+	os.Setenv("WSL_DISTRO_NAME", "")
 	newSessionDraftPath = func() string { return "" }
 	applyTheme("default")
 	code := m.Run()

@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
-
 	"strings"
 	"testing"
 	"time"
@@ -1899,6 +1901,55 @@ func TestUpdateKeyShellsOutWhenNewerVersionKnown(t *testing.T) {
 	}
 }
 
+func TestDebianPackageUpdateKeyShowsAPTInstructions(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.UpdateSteps = DebUpdateSteps("amd64")
+	m.Version = "0.5.3"
+	// Nothing cached yet: u still checks, and says so when already current.
+	if _, cmd := m.Update(keyRune("u")); cmd == nil {
+		t.Fatal("u should recheck for updates on a .deb install")
+	}
+	m.Update(UpdateCheckedMsg{})
+	if !strings.Contains(m.flash, "up to date") {
+		t.Fatalf("flash = %q, want up to date", m.flash)
+	}
+	// A newer release (found now or cached): apt steps, never a self-update.
+	m.Update(keyRune("u"))
+	if _, cmd := m.Update(UpdateCheckedMsg{Version: "0.5.4"}); cmd != nil || m.updating || m.busy {
+		t.Fatal("a found release scheduled an update for a .deb install")
+	}
+	// The file is named in full: a glob matches nothing outside the
+	// download directory, and two versions inside it.
+	deb := "moomux_0.5.4_amd64.deb"
+	if !strings.Contains(m.flash, "Get "+deb) || !strings.Contains(m.flash, "  ./"+deb) {
+		t.Fatalf("missing apt instructions: %q", m.flash)
+	}
+	// Five lines of commands, none cut by the flash's 3-line cap.
+	if got := m.flashLine(40); !strings.Contains(got, "try-restart") {
+		t.Fatalf("steps clipped at 40 columns:\n%s", got)
+	}
+	m.flash = ""
+	if _, cmd := m.Update(keyRune("u")); cmd != nil || m.updating || m.busy || !strings.Contains(m.flash, "sudo apt install") {
+		t.Fatalf("cached release: cmd=%v flash=%q", cmd != nil, m.flash)
+	}
+	if !strings.Contains(m.flash, "systemctl --user try-restart moomux") || !strings.Contains(m.flash, "daemon-reload") {
+		t.Fatalf("apt steps don't reload and restart the user core: %q", m.flash)
+	}
+	// Commands to copy outlive the 3s info timeout; the next key clears them.
+	m.flashTime = time.Now().Add(-time.Minute)
+	m.Update(InfoMsg{})
+	if !strings.Contains(m.flash, "daemon-reload") {
+		t.Fatalf("steps expired like a plain info flash: %q", m.flash)
+	}
+	m.Update(keyRune("j"))
+	if m.flash != "" {
+		t.Fatalf("a key left the steps up: %q", m.flash)
+	}
+	if footer := m.versionCandidates()[0]; !strings.Contains(footer, "u for steps") {
+		t.Fatalf("missing steps footer hint: %q", footer)
+	}
+}
+
 func TestUpdateAppliedMsgHandling(t *testing.T) {
 	be := &fakeBackend{}
 	m := newTestModel(be)
@@ -1980,16 +2031,185 @@ func TestNewSessionPromptCtrlVPastesClipboardImagePath(t *testing.T) {
 	tabTo(t, m, newFormPromptFocus)
 	typeText(m, "look at")
 
-	clipboardImage = func() (string, error) { return "/tmp/moomux-paste-1.png", nil }
-	m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	read := false
+	clipboardImage = func() (string, error) {
+		read = true
+		return "/tmp/moomux-paste-1.png", nil
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || read || m.promptInput.Value() != "look at" {
+		t.Fatal("Ctrl+V should schedule the read without reading inline")
+	}
+	m.Update(cmd())
 	if got := m.promptInput.Value(); got != "look at /tmp/moomux-paste-1.png " {
 		t.Fatalf("prompt = %q", got)
 	}
 
 	clipboardImage = func() (string, error) { return "", os.ErrNotExist }
+	origPaste := textareaPaste
+	t.Cleanup(func() { textareaPaste = origPaste })
+	textareaPaste = func() tea.Msg { return "stub paste" }
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil {
+		t.Fatal("expected another paste to be scheduled after the first one finished")
+	}
+	if msg, ok := cmd().(promptClipboardMsg); !ok || msg.path != "" || msg.fallback != "stub paste" {
+		t.Fatalf("no image: got %#v, want the textarea's text paste", msg)
+	}
+}
+
+// A slow read that lands after the user tabbed away is dropped, not put
+// into the prompt behind their back.
+func TestPromptPasteAfterLeavingThePromptIsDropped(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	m.promptPastePending = true
+	path := filepath.Join(t.TempDir(), "moomux-paste-1.png")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration, path: path})
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration, text: "late"})
+	if got := m.promptInput.Value(); got != "" {
+		t.Fatalf("prompt = %q, want the late paste dropped", got)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("dropped image left behind: %v", err)
+	}
+	if m.promptPastePending {
+		t.Fatal("pending flag stuck, so Ctrl+V would never work again")
+	}
+}
+
+// A WSL clipboard read can outlast the info flash, and Ctrl+V does nothing
+// until it ends, so "pasting…" stays up while the read runs.
+func TestPastingFlashLastsAsLongAsTheRead(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	m.promptPastePending = true
+	m.setFlash("info", "pasting…")
+	m.flashTime = time.Now().Add(-time.Minute)
+	m.Update(InfoMsg{})
+	if m.flash != "pasting…" {
+		t.Fatalf("flash = %q while the read runs", m.flash)
+	}
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration, text: "x"})
+	if m.flash == "pasting…" {
+		t.Fatal(`"pasting…" outlived the read`)
+	}
+}
+
+// Reopening the form while a read runs drops that read's result, so the
+// new form must not inherit its "pasting…".
+func TestReopenedFormClearsPastingFlash(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	m.promptPastePending = true
+	m.setFlash("info", "pasting…")
+	press(m, tea.KeyEsc)
+	m.Update(keyRune("n"))
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration - 1, text: "late"})
+	if m.flash == "pasting…" {
+		t.Fatal(`"pasting…" stuck on the reopened form`)
+	}
+}
+
+func TestPromptPasteNormalizesWindowsLineEndings(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration, text: "one\r\ntwo"})
+	if got := m.promptInput.Value(); got != "one\ntwo" {
+		t.Fatalf("prompt = %q", got)
+	}
+}
+
+func TestPromptPasteHonoursRemoteToggle(t *testing.T) {
+	orig := clipboardImage
+	t.Cleanup(func() { clipboardImage = orig })
+	clipboardImage = func() (string, error) {
+		t.Error("read the host clipboard while marked remote")
+		return "", os.ErrNotExist
+	}
+	m := newTestModel(&fakeBackend{})
+	m.forceCopyLinks = true
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlV}); cmd != nil {
+		t.Fatal("remote Ctrl+V read a host clipboard")
+	}
+	if !strings.Contains(m.flash, "paste with your terminal") {
+		t.Fatalf("remote Ctrl+V gave no hint: %q", m.flash)
+	}
+}
+
+func TestWindowsClipboardReadsImageOrText(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	t.Setenv("TMPDIR", root)
+	out := filepath.Join(root, "out")
+	t.Setenv("TEST_CLIP_OUT", out)
+	tool := "#!/bin/sh\n/bin/cat \"$TEST_CLIP_OUT\"\n"
+	if err := os.WriteFile(filepath.Join(root, "powershell.exe"), []byte(tool), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var img bytes.Buffer
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, img.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path, text, err := readWindowsClipboard()
+	if err != nil || text != "" {
+		t.Fatalf("image: path=%q text=%q err=%v", path, text, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, img.Bytes()) {
+		t.Fatalf("saved image differs (%v)", err)
+	}
+	if err := os.WriteFile(out, []byte("a\r\nb"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if path, text, err := readWindowsClipboard(); err != nil || path != "" || text != "a\r\nb" {
+		t.Fatalf("text: path=%q text=%q err=%v", path, text, err)
+	}
+	if err := os.WriteFile(out, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readWindowsClipboard(); err == nil {
+		t.Fatal("empty clipboard read as text")
+	}
+}
+
+func TestLateClipboardImageIsDiscardedWhenTheFormIsReopened(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clipboard.png")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := clipboardImage
+	t.Cleanup(func() { clipboardImage = orig })
+	clipboardImage = func() (string, error) { return path, nil }
+
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
 	if cmd == nil {
-		t.Fatal("no image: ctrl+v should fall through to the textarea's text paste")
+		t.Fatal("paste did not schedule a read")
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(keyRune("n"))
+	typeText(m, "new form")
+	m.Update(cmd())
+	if got := m.promptInput.Value(); got != "new form" {
+		t.Fatalf("stale paste modified the reopened form: %q", got)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("discarded image was not removed: %v", err)
 	}
 }
 
@@ -2041,5 +2261,22 @@ func TestPinToggles(t *testing.T) {
 	run(m, keyRune("p"))
 	if be.sessions[0].Pinned || m.flash != "unpinned" {
 		t.Fatalf("pinned=%v flash=%q", be.sessions[0].Pinned, m.flash)
+	}
+}
+
+// A paste that finishes while another screen covers the form (What's New)
+// still ends the read; otherwise Ctrl+V stays off for the rest of the form.
+func TestPromptPasteUnderAnOverlayReenablesCtrlV(t *testing.T) {
+	m := newTestModel(&fakeBackend{})
+	m.Update(keyRune("n"))
+	tabTo(t, m, newFormPromptFocus)
+	m.promptPastePending = true
+	m.mode = ModeWhatsNew
+	m.Update(promptClipboardMsg{generation: m.newFormGeneration, text: "late"})
+	if m.promptPastePending {
+		t.Fatal("pending flag stuck after the read finished under an overlay")
+	}
+	if got := m.promptInput.Value(); got != "" {
+		t.Fatalf("prompt = %q, want the paste dropped", got)
 	}
 }

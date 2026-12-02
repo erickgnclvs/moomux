@@ -243,7 +243,12 @@ var screens = map[string][]string{
 	// No keys of its own; renderScreen sets m.UpdateVersion directly to show
 	// the footer's "update available" notice (checkUpdateCmd never runs in
 	// this harness, since Init() is never called).
-	"update-available": {},
+	"update-available":        {},
+	"update-deb":              {},
+	"update-deb-instructions": {"u"},
+	"update-deb-help":         {"?"},
+	// A go install / make install build: u shows how to update instead.
+	"update-source-instructions": {"u"},
 	// Two unseen releases, so the version headings and both category styles show.
 	"whats-new": {},
 }
@@ -834,7 +839,13 @@ func renderScreen(screenName string, width, height int, theme, appearance string
 	}
 	m := tui.New(cfg, be, (&app.App{ModelsPath: modelsPath}).AgentOptions(), statusCh, func() {})
 	m.Version = "dev"
-	if screenName == "update-available" {
+	if strings.HasPrefix(screenName, "update-deb") {
+		m.UpdateSteps = tui.DebUpdateSteps("amd64")
+	}
+	if screenName == "update-source-instructions" {
+		m.UpdateSteps = tui.SourceUpdateSteps
+	}
+	if screenName == "update-available" || m.UpdateSteps != "" {
 		m.Version = "0.5.3"
 		m.UpdateVersion = "0.5.4"
 	}
@@ -899,7 +910,7 @@ func renderScreen(screenName string, width, height int, theme, appearance string
 		}
 		drive(m, msg)
 	}
-	if screenName == "help-bottom" {
+	if screenName == "help-bottom" || screenName == "update-deb-help" {
 		// The overlay viewport gets its content and height on the first View.
 		// Initialize it before paging down so narrow screenshots can inspect
 		// the command tips at the bottom rather than only the list's first rows.

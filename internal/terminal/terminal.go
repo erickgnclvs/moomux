@@ -5,6 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/erickgnclvs/moomux/internal/wsl"
 )
 
 // TerminalOpener opens a tmux session in the detected terminal. The returned
@@ -139,21 +143,47 @@ func detectEnv(getenv func(string) string) TerminalOpener {
 		return &windowOpener{binary: "xterm", args: xtermArgs}
 	case getenv("GNOME_TERMINAL_SCREEN") != "" || getenv("GNOME_TERMINAL_SERVICE") != "":
 		return &windowOpener{binary: "gnome-terminal", args: gnomeTerminalArgs}
-	case getenv("VTE_VERSION") != "":
-		// Some other VTE-based terminal (GNOME Console, Ptyxis, Xfce
-		// Terminal, ...). They all set VTE_VERSION but don't necessarily
-		// ship gnome-terminal, so only pick it when it's actually
-		// installed; otherwise surface the attach hint instead of
+	case getenv("PTYXIS_VERSION") != "" || getenv("VTE_VERSION") != "":
+		if v := getenv("PTYXIS_VERSION"); v != "" {
+			if o := ptyxisOpener(v); o != nil {
+				return o
+			}
+		}
+		// Some other VTE-based terminal (GNOME Console, Flatpak Ptyxis,
+		// Xfce Terminal, ...). They all set VTE_VERSION but don't
+		// necessarily ship gnome-terminal, so only pick it when it's
+		// actually installed; otherwise surface the attach hint instead of
 		// exec-ing a missing binary.
 		if _, err := exec.LookPath("gnome-terminal"); err == nil {
 			return &windowOpener{binary: "gnome-terminal", args: gnomeTerminalArgs}
 		}
 		return nil
 	case getenv("WT_SESSION") != "":
-		return &windowOpener{binary: "wt.exe", args: windowsTerminalArgs}
+		// The attached client's env is asked first: a TUI in a tmux server
+		// started by the systemd core lacks WSL_DISTRO_NAME, but the client
+		// running in Windows Terminal has it.
+		distro := getenv("WSL_DISTRO_NAME")
+		if distro == "" {
+			distro = wsl.Distro()
+		}
+		return &windowOpener{binary: "wt.exe", args: windowsTerminalArgs(distro)}
 	default:
 		return nil
 	}
+}
+
+// ptyxisOpener opens tabs with the ptyxis command, or returns nil when it is
+// missing: Flatpak Ptyxis sets PTYXIS_VERSION but puts no ptyxis on the
+// host PATH. version is PTYXIS_VERSION, or "" when unknown.
+func ptyxisOpener(version string) TerminalOpener {
+	if _, err := exec.LookPath("ptyxis"); err != nil {
+		return nil
+	}
+	// Ptyxis added --title in 48; older ones reject it as an unknown option
+	// and open nothing, so an unknown version gets no title.
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	return &windowOpener{binary: "ptyxis", args: ptyxisArgs(err == nil && n >= 48)}
 }
 
 // LocalClient reports whether a terminal emulator on *this* machine is

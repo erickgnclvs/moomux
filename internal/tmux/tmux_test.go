@@ -739,3 +739,42 @@ func TestExecRunnerPassesDashU(t *testing.T) {
 		}
 	}
 }
+
+// Only new-session can start a server, so only it runs in ServerScope, and
+// only while no server is up; every other call goes straight to tmux.
+func TestServerScopeWrapsOnlyNewSession(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	t.Setenv("PATH", bin)
+	t.Setenv("TEST_LOG", log)
+	for name, body := range map[string]string{
+		"scope": "#!/bin/sh\necho \"scope $*\" >> \"$TEST_LOG\"\nshift\nexec \"$@\"\n",
+		// list-sessions fails, as with no server, unless TEST_SERVER_UP.
+		"tmux": "#!/bin/sh\nif [ \"$2\" = list-sessions ]; then [ -n \"$TEST_SERVER_UP\" ]; exit; fi\necho \"tmux $*\" >> \"$TEST_LOG\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig := ServerScope
+	t.Cleanup(func() { ServerScope = orig })
+	ServerScope = []string{"scope", "--user"}
+	run := func(args ...string) {
+		t.Helper()
+		if _, err := ExecRunner().Run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("new-session", "-d", "-s", "x")
+	run("has-session", "-t", "=x")
+	t.Setenv("TEST_SERVER_UP", "1")
+	run("new-session", "-d", "-s", "y")
+	got, _ := os.ReadFile(log)
+	want := "scope --user tmux -u new-session -d -s x\n" +
+		"tmux -u new-session -d -s x\n" +
+		"tmux -u has-session -t =x\n" +
+		"tmux -u new-session -d -s y\n"
+	if string(got) != want {
+		t.Fatalf("calls:\n%s\nwant:\n%s", got, want)
+	}
+}
