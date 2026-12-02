@@ -90,6 +90,7 @@ func TestTicketIn(t *testing.T) {
 		{"jira in title", "PROJ-1 https://acme.atlassian.net/browse/PROJ-412", "", "https://acme.atlassian.net/browse/PROJ-412"},
 		{"title wins over body", "https://linear.app/acme/issue/ENG-1", "https://app.asana.com/0/9/9", "https://linear.app/acme/issue/ENG-1"},
 		{"markdown link", "Fix", "see [the ticket](https://linear.app/acme/issue/ENG-2).", "https://linear.app/acme/issue/ENG-2"},
+		{"inline code", "Fix", "ticket: `https://linear.app/acme/issue/ENG-3/the-slug`", "https://linear.app/acme/issue/ENG-3/the-slug"},
 		{"bare key is not a link", "PROJ-412: fix the thing", "refs PROJ-412", ""},
 		{"unknown host ignored", "Fix", "https://tickets.example.com/T-1", ""},
 	}
