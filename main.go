@@ -611,14 +611,15 @@ func runSpawn(args []string) error {
 }
 
 // runTag implements `moomux tag`: attach a ticket and/or PR URL to the
-// current session. Flags left unset keep the session's existing value rather
-// than clearing it. Called with neither flag set, it just prints the
-// session's current ticket/PR instead of erroring, so an agent can check
-// what's already tracked before deciding whether it needs to go find a link.
+// current session. Flags left unset keep the session's existing value; a
+// flag passed with an empty value (-ticket=) clears it. Called with neither
+// flag set, it just prints the session's current ticket/PR instead of
+// erroring, so an agent can check what's already tracked before deciding
+// whether it needs to go find a link.
 func runTag(args []string) error {
 	fs := flag.NewFlagSet("tag", flag.ExitOnError)
-	ticket := fs.String("ticket", "", "ticket URL to attach (kept as-is if omitted)")
-	pr := fs.String("pr", "", "pull request URL to attach (kept as-is if omitted)")
+	fs.String("ticket", "", "ticket URL to attach (kept as-is if omitted, cleared if empty)")
+	fs.String("pr", "", "pull request URL to attach (kept as-is if omitted, cleared if empty)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -635,22 +636,33 @@ func runTag(args []string) error {
 		return fmt.Errorf("tag: %w", err)
 	}
 
-	if *ticket == "" && *pr == "" {
+	ticket, pr, ok := tagsFromFlags(fs, s)
+	if !ok {
 		fmt.Printf("ticket: %s\npr: %s\n", orNone(s.Ticket), orNone(s.PR))
 		return nil
 	}
-
-	if *ticket == "" {
-		*ticket = s.Ticket
-	}
-	if *pr == "" {
-		*pr = s.PR
-	}
-	if _, err := a.SetSessionTags(s.ID, *ticket, *pr); err != nil {
+	if _, err := a.SetSessionTags(s.ID, ticket, pr); err != nil {
 		return fmt.Errorf("tag: %w", err)
 	}
 	fmt.Println("tagged " + s.Name)
 	return nil
+}
+
+// tagsFromFlags returns the tags fs asks for on top of s's: a flag that was
+// passed wins even when empty, which is how a tag is cleared; one left out
+// keeps s's value. ok is false when neither flag was passed.
+func tagsFromFlags(fs *flag.FlagSet, s session.Session) (ticket, pr string, ok bool) {
+	ticket, pr = s.Ticket, s.PR
+	fs.Visit(func(f *flag.Flag) {
+		ok = true
+		switch f.Name {
+		case "ticket":
+			ticket = f.Value.String()
+		case "pr":
+			pr = f.Value.String()
+		}
+	})
+	return ticket, pr, ok
 }
 
 // orNone renders an empty tag value as "none" for `moomux tag`'s status

@@ -667,3 +667,31 @@ func TestUpdateStepsFor(t *testing.T) {
 		}
 	}
 }
+
+// `moomux tag -ticket=` clears the ticket: a flag that was passed wins even
+// when empty, and only one left out keeps the session's value.
+func TestTagsFromFlags(t *testing.T) {
+	cur := session.Session{Ticket: "T-1", PR: "https://example.test/pr/1"}
+	for _, tc := range []struct {
+		args       []string
+		ticket, pr string
+		ok         bool
+	}{
+		{nil, "T-1", "https://example.test/pr/1", false},
+		{[]string{"-ticket", ""}, "", "https://example.test/pr/1", true},
+		{[]string{"-pr", ""}, "T-1", "", true},
+		{[]string{"-ticket", "T-2"}, "T-2", "https://example.test/pr/1", true},
+		{[]string{"-ticket", "", "-pr", ""}, "", "", true},
+	} {
+		fs := flag.NewFlagSet("tag", flag.ContinueOnError)
+		fs.String("ticket", "", "")
+		fs.String("pr", "", "")
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		ticket, pr, ok := tagsFromFlags(fs, cur)
+		if ticket != tc.ticket || pr != tc.pr || ok != tc.ok {
+			t.Errorf("%q: got (%q, %q, %v), want (%q, %q, %v)", tc.args, ticket, pr, ok, tc.ticket, tc.pr, tc.ok)
+		}
+	}
+}
