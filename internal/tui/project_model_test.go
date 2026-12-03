@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -52,7 +53,7 @@ func TestOpenCodeModelSelectorUsesProjectCatalog(t *testing.T) {
 	m := New(cfg, &fakeBackend{}, testAgentOptions, make(chan sessionview.Snapshot), func() {})
 	loadAlpha := m.openNewSessionForm()
 	if loadAlpha == nil {
-		t.Fatal("focusing the model row should discover models")
+		t.Fatal("opening the form should discover models")
 	}
 	m.newFormFocus = newFormProjFocus
 	_, loadBeta := press(m, tea.KeyRight)
@@ -70,6 +71,52 @@ func TestOpenCodeModelSelectorUsesProjectCatalog(t *testing.T) {
 	press(m, tea.KeyRight)
 	if _, got := m.newFormAgentModel(); got != "beta/test" {
 		t.Fatalf("selected %q, want beta/test", got)
+	}
+	m.newFormFocus = newFormProjFocus
+	if _, cmd := press(m, tea.KeyLeft); cmd != nil {
+		t.Fatal("returning to alpha should reuse its completed discovery")
+	}
+	m.newFormFocus = newFormModelFocus
+	press(m, tea.KeyRight)
+	if _, got := m.newFormAgentModel(); got != "alpha/test" {
+		t.Fatalf("selected %q, want alpha/test", got)
+	}
+}
+
+func TestOpenCodePrefetchFeedsCurrentAndReopenedForm(t *testing.T) {
+	cfg := &config.Config{LastAgent: "opencode", Projects: map[string]config.Project{"demo": {Repo: "/demo"}}}
+	m := New(cfg, &fakeBackend{}, testAgentOptions, make(chan sessionview.Snapshot), func() {})
+	cmds := m.Init()().(tea.BatchMsg)
+	if len(cmds) != 3 {
+		t.Fatalf("Init scheduled %d commands, want status, flash ticker and OpenCode discovery", len(cmds))
+	}
+	if cmd := m.openNewSessionForm(); cmd != nil {
+		t.Fatal("opening the form should share the in-flight startup discovery")
+	}
+	m.Update(cmds[2]())
+	m.newFormFocus = newFormModelFocus
+	press(m, tea.KeyRight)
+	if _, got := m.newFormAgentModel(); got != "demo/test" {
+		t.Fatalf("model = %q after startup discovery", got)
+	}
+
+	press(m, tea.KeyEsc)
+	if cmd := m.openNewSessionForm(); cmd != nil {
+		t.Fatal("reopening the form should reuse recent discovery")
+	}
+	m.newFormFocus = newFormModelFocus
+	press(m, tea.KeyRight)
+	if _, got := m.newFormAgentModel(); got != "demo/test" {
+		t.Fatalf("model = %q after reopening", got)
+	}
+
+	key := m.openCodeProjectAt(m.newFormProjIdx)
+	entry := m.openCodeDiscoveries[key]
+	entry.loadedAt = time.Now().Add(-openCodeOptionsTTL)
+	m.openCodeDiscoveries[key] = entry
+	press(m, tea.KeyEsc)
+	if cmd := m.openNewSessionForm(); cmd == nil {
+		t.Fatal("reopening the form after the cache expires should refresh options")
 	}
 }
 

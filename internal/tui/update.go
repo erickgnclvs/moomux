@@ -35,7 +35,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case openCodeOptionsMsg:
-		if msg.request == m.openCodeRequest {
+		if msg.err != nil {
+			delete(m.openCodeDiscoveries, msg.key)
+		} else {
+			m.openCodeDiscoveries[msg.key] = openCodeDiscovery{options: msg.options, loadedAt: time.Now()}
+		}
+		if m.mode == ModeNewForm && m.openCodeCatalog.loading && m.openCodeCatalog.key == msg.key {
 			m.openCodeCatalog.loading = false
 			m.openCodeCatalog.loaded = msg.err == nil
 			m.openCodeCatalog.err = msg.err
@@ -754,7 +759,6 @@ func (m *Model) setNewForm(f newFormState) {
 	m.newFormProjIdx = f.projIdx
 	m.newFormFocus = f.focus
 	m.newFormExtraModel = ""
-	m.openCodeRequest++
 	m.openCodeCatalog = f.catalog
 	m.openCodeCatalog.loading = false
 	m.restoreFormSelection(f.selection)
@@ -816,20 +820,24 @@ func (m *Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case key.Matches(msg, m.keys.Tab), key.Matches(msg, m.keys.NextProject):
 		m.switchProject(1)
+		return m, m.prefetchOpenCodeOptions()
 	case key.Matches(msg, m.keys.ShiftTab), key.Matches(msg, m.keys.PrevProject):
 		m.switchProject(-1)
+		return m, m.prefetchOpenCodeOptions()
 	case key.Matches(msg, m.keys.NextProjectAll):
 		if len(m.projects) > 0 {
 			m.activeProj = (m.activeProj + 1) % len(m.projects)
 			m.cursor = 0
 			m.refreshSessions()
 		}
+		return m, m.prefetchOpenCodeOptions()
 	case key.Matches(msg, m.keys.PrevProjectAll):
 		if len(m.projects) > 0 {
 			m.activeProj = (m.activeProj - 1 + len(m.projects)) % len(m.projects)
 			m.cursor = 0
 			m.refreshSessions()
 		}
+		return m, m.prefetchOpenCodeOptions()
 	case key.Matches(msg, m.keys.Refresh):
 		m.refreshSessions()
 		m.nudge()
@@ -1503,33 +1511,77 @@ func (m *Model) updateWhatsNew(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 type openCodeCatalog struct {
 	config.OpenCodeOptions
-	project         string
+	key             openCodeProject
 	agentIdx        int
 	loading, loaded bool
 	err             error
 }
 
+type openCodeProject struct {
+	project, repo string
+}
+
+type openCodeDiscovery struct {
+	options  config.OpenCodeOptions
+	loadedAt time.Time // zero while the lookup is in flight
+}
+
 type openCodeOptionsMsg struct {
-	request uint64
+	key     openCodeProject
 	options config.OpenCodeOptions
 	err     error
 }
 
-// Load once per form and project, when OpenCode is selected. Ignore a slow reply after changing projects.
+const openCodeOptionsTTL = 2 * time.Minute
+
+func (m *Model) openCodeProjectAt(index int) openCodeProject {
+	project := m.projectAt(index)
+	return openCodeProject{project: project, repo: m.cfg.Projects[project].Repo}
+}
+
+func (m *Model) prefetchOpenCodeOptions() tea.Cmd {
+	if m.lastVisibleAgent() != "opencode" {
+		return nil
+	}
+	_, _, cmd := m.discoverOpenCodeOptions(m.openCodeProjectAt(m.activeProj))
+	return cmd
+}
+
+// A form can join prefetch or use its result immediately. Once a form has
+// choices, keep them stable for the lifetime of that project selection.
 func (m *Model) loadOpenCodeOptions() tea.Cmd {
-	project := m.projectAt(m.newFormProjIdx)
-	if m.agentNames()[m.newFormAgentIdx] != "opencode" || project == "" {
+	key := m.openCodeProjectAt(m.newFormProjIdx)
+	if m.agentNames()[m.newFormAgentIdx] != "opencode" || key.project == "" {
 		return nil
 	}
-	if m.openCodeCatalog.project == project && (m.openCodeCatalog.loading || m.openCodeCatalog.loaded) {
+	if m.openCodeCatalog.key == key && (m.openCodeCatalog.loading || m.openCodeCatalog.loaded) {
 		return nil
 	}
-	m.openCodeRequest++
-	request := m.openCodeRequest
-	m.openCodeCatalog = openCodeCatalog{project: project, loading: true}
-	return func() tea.Msg {
-		opts, err := m.backend.OpenCodeOptions(project)
-		return openCodeOptionsMsg{request: request, options: opts, err: err}
+	opts, loaded, cmd := m.discoverOpenCodeOptions(key)
+	m.openCodeCatalog = openCodeCatalog{key: key, OpenCodeOptions: opts, loaded: loaded, loading: !loaded}
+	return cmd
+}
+
+func (m *Model) discoverOpenCodeOptions(key openCodeProject) (config.OpenCodeOptions, bool, tea.Cmd) {
+	if key.project == "" {
+		return config.OpenCodeOptions{}, false, nil
+	}
+	if entry, ok := m.openCodeDiscoveries[key]; ok {
+		if entry.loadedAt.IsZero() {
+			return config.OpenCodeOptions{}, false, nil
+		}
+		if time.Since(entry.loadedAt) < openCodeOptionsTTL {
+			return entry.options, true, nil
+		}
+	}
+	if m.openCodeDiscoveries == nil {
+		m.openCodeDiscoveries = make(map[openCodeProject]openCodeDiscovery)
+	}
+	m.openCodeDiscoveries[key] = openCodeDiscovery{}
+	backend := m.backend
+	return config.OpenCodeOptions{}, false, func() tea.Msg {
+		opts, err := backend.OpenCodeOptions(key.project)
+		return openCodeOptionsMsg{key: key, options: opts, err: err}
 	}
 }
 
@@ -1578,11 +1630,12 @@ func (m *Model) updateNewForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.newFormProjIdx = (m.newFormProjIdx + 1) % len(m.projects)
 				}
 			}
-			if old != m.newFormProjIdx && m.agentNames()[m.newFormAgentIdx] == "opencode" {
-				m.openCodeRequest++
+			if old != m.newFormProjIdx {
 				m.openCodeCatalog = openCodeCatalog{}
-				m.newFormModelIdx, m.newFormExtraModel, m.newFormThinkingIdx = 0, "", 0
-				return m, m.loadOpenCodeOptions()
+				if m.agentNames()[m.newFormAgentIdx] == "opencode" {
+					m.newFormModelIdx, m.newFormExtraModel, m.newFormThinkingIdx = 0, "", 0
+					return m, m.loadOpenCodeOptions()
+				}
 			}
 			return m, nil
 		}
@@ -2359,6 +2412,7 @@ func (m *Model) updateProjectPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.mode = m.sessionDialogReturn
+		return m, m.prefetchOpenCodeOptions()
 	}
 	return m, nil
 }
