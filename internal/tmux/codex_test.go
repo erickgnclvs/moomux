@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -51,8 +52,23 @@ func TestOpenCodeRootStatus(t *testing.T) {
 	}
 }
 
+// The pipe outlives the agent. Quit OpenCode, start Claude Code in the same
+// pane, and OpenCode's last "done" must not stand in for Claude's state.
+func TestSessionStatesDropsReportOnceItsCommandLeaves(t *testing.T) {
+	const cmd = "list-panes -a -F #{session_name}\t#{pane_pipe_pid}\t#{?pane_pipe,#{@moomux_codex_state},}\t#{pane_current_command}"
+	c := &Client{Runner: &fakeRunner{out: map[string]string{cmd: strings.Join([]string{
+		"same\t7\t7:working:opencode\topencode",
+		"replaced\t7\t7:done:opencode\t2.1.326",
+		"legacy\t7\t7:done\topencode",
+	}, "\n")}}}
+	want := map[string]string{"same": "working", "replaced": "", "legacy": ""}
+	if got := c.SessionStates(); !maps.Equal(got, want) {
+		t.Fatalf("SessionStates() = %v, want %v", got, want)
+	}
+}
+
 func TestSessionStatesDistinguishesFailedReadFromNoServer(t *testing.T) {
-	const cmd = "list-panes -a -F #{session_name}\t#{pane_pipe_pid}\t#{?pane_pipe,#{@moomux_codex_state},}"
+	const cmd = "list-panes -a -F #{session_name}\t#{pane_pipe_pid}\t#{?pane_pipe,#{@moomux_codex_state},}\t#{pane_current_command}"
 	// When the server has gone away, callers must drop parked sessions.
 	// Losing a single poll of a live server should preserve their state.
 	c := &Client{Runner: &fakeRunner{out: map[string]string{cmd: "no server running on /tmp/test"}, failOn: map[string]bool{cmd: true}}}
