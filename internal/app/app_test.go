@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -4927,4 +4928,35 @@ esac
 
 func (a *App) createSession(project, name, agent, existingBranch, ticket string, openTerminal bool, dangerous *bool, baseBranch, model, thinking string) (session.Session, string, error) {
 	return a.createNamedSession(session.CreateRequest{Project: project, Agent: agent, Branch: existingBranch, Ticket: ticket, OpenTerminal: openTerminal, Dangerous: dangerous, BaseBranch: baseBranch, Model: model, Thinking: thinking}, name)
+}
+
+// TestKillCommandsParkSelf: a bare `moomux park` names no session and parks
+// nothing, so every agent's /kill has to opt in to parking its own session.
+func TestKillCommandsParkSelf(t *testing.T) {
+	home := t.TempDir()
+	for _, entry := range agentInstallers {
+		if entry.what != "kill command" {
+			continue
+		}
+		for agent, install := range entry.byAgent {
+			if _, err := install(home); err != nil {
+				t.Fatalf("%s: %v", agent, err)
+			}
+		}
+	}
+	files := 0
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		files++
+		data, err := os.ReadFile(path)
+		if err == nil && !strings.Contains(string(data), "moomux park --self") {
+			t.Errorf("%s does not run `moomux park --self`:\n%s", path, data)
+		}
+		return err
+	})
+	if err != nil || files == 0 {
+		t.Fatalf("walked %d installed files, err %v", files, err)
+	}
 }

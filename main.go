@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -80,10 +82,11 @@ Usage:
   moomux tag ...    Tag the session whose worktree you're currently in with
                      a ticket and/or PR URL, or with no flags print its
                      current ticket/PR. Run 'moomux tag -h' for its flags.
-  moomux park       Stop tmux and close the terminal tab for the session
-                     whose worktree you're currently in, keeping its
-                     worktree/branch (same as pressing 'x' in the TUI).
-                     Backs the /kill slash command inside Claude Code.
+  moomux park ...   Stop tmux and close the terminal tab for a named
+                     session, keeping its worktree/branch (same as pressing
+                     'x' in the TUI). Parking the session you're in takes
+                     --self, which backs the /kill slash command inside
+                     Claude Code. Run 'moomux park -h' for its usage.
   moomux reseed     Re-run the worktree-create userscripts for the session
                      whose worktree you're currently in, with MOOMUX_FORCE=1
                      so they redo setup they'd otherwise skip as already
@@ -141,7 +144,15 @@ func main() {
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "park" {
-		if err := runPark(); err != nil {
+		name, self, err := parseParkArgs(os.Args[2:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(2)
+		}
+		if err := runPark(name, self); err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
 			os.Exit(1)
 		}
@@ -674,24 +685,97 @@ func orNone(s string) string {
 	return s
 }
 
+const parkUsage = `Usage: moomux park <session>
+       moomux park --self
+
+Stop a session's tmux and close its terminal tab, keeping its worktree and
+branch (same as 'x' in the TUI). <session> is a session name, its
+project:name ID, or its tmux session name. The session this command runs in
+can only be parked with --self, which is what /kill runs.
+
+`
+
+// parseParkArgs reads `moomux park`'s arguments without touching any session:
+// exactly one of a session name or --self. Anything else, -h included, is an
+// error (flag.ErrHelp for -h), so an agent reading the options or making a
+// typo parks nothing. Agents have parked themselves running
+// `moomux park --help` back when park ignored its arguments.
+func parseParkArgs(args []string, out io.Writer) (name string, self bool, err error) {
+	fs := flag.NewFlagSet("park", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.BoolVar(&self, "self", false, "park the session this command is running in")
+	fs.Usage = func() {
+		fmt.Fprint(out, parkUsage)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", false, err
+	}
+	switch {
+	case fs.NArg() > 1:
+		return "", false, fmt.Errorf("park: expected one session name, got %q (flags go before the name)", fs.Args())
+	case self && fs.NArg() == 1:
+		return "", false, errors.New("park: give a session name or --self, not both")
+	case !self && fs.NArg() == 0:
+		return "", false, errors.New("park: name the session to park, or pass --self to park this one (run 'moomux park -h')")
+	}
+	return fs.Arg(0), self, nil
+}
+
+// parkTarget picks the session `moomux park` acts on. --self is the
+// caller's own session, found the way `moomux tag` finds it. A name is
+// matched against IDs, tmux names, then session names, and never resolves
+// to the caller's own session: parking that kills whoever ran the command,
+// so it takes --self. That holds for every session --self would pick, so a
+// pane-less shell whose cwd is in the named worktree is refused too.
+func parkTarget(a *app.App, name string, self bool) (session.Session, error) {
+	if self {
+		return currentSession(a)
+	}
+	var matches []session.Session
+	for _, s := range a.Store.All() {
+		if s.ID == name || s.TmuxSession == name {
+			matches = []session.Session{s}
+			break
+		}
+		if s.Name == name {
+			matches = append(matches, s)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return session.Session{}, fmt.Errorf("no moomux session named %q", name)
+	case 1:
+	default:
+		ids := make([]string, len(matches))
+		for i, s := range matches {
+			ids[i] = s.ID
+		}
+		return session.Session{}, fmt.Errorf("%q matches several sessions (%s); use its project:name ID", name, strings.Join(ids, ", "))
+	}
+	s := matches[0]
+	if own, err := currentSession(a); err == nil && own.ID == s.ID {
+		return session.Session{}, fmt.Errorf("%s is the session this command is running in; pass --self to park it", s.ID)
+	}
+	return s, nil
+}
+
 // runPark implements `moomux park`: stop the tmux session and close its
-// terminal tab (if any) for whichever moomux session we're currently
-// running in — the CLI backend for the /kill slash command
-// (internal/claudehook.EnsureKillCommandInstalled), invoked from the
-// agent's own pane. Like `moomux tag`, it identifies "the session we're in"
-// via currentSession rather than taking an explicit ID. The worktree,
-// branch, and moomux list entry are left intact so the session can be
-// reopened later — see App.KillTmux's doc comment.
+// terminal tab (if any) for the session parkTarget picks. With --self it is
+// the CLI backend for the /kill slash command
+// (internal/claudehook.EnsureKillCommand), invoked from the agent's own
+// pane. The worktree, branch, and moomux list entry are left intact so the
+// session can be reopened later — see App.KillTmux's doc comment.
 //
 // Closing the current terminal tab terminates the process group that invoked
 // this command before it can kill tmux. Run the actual park operation in a
 // new session so it survives the tab closing long enough to finish.
-func runPark() error {
+func runPark(name string, self bool) error {
 	a, err := newApp()
 	if err != nil {
 		return err
 	}
-	s, err := currentSession(a)
+	s, err := parkTarget(a, name, self)
 	if err != nil {
 		return fmt.Errorf("park: %w", err)
 	}

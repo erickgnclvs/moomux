@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"log/slog"
 	"os"
@@ -79,39 +80,39 @@ func (r stubTmuxRunner) Run(args ...string) (string, error) {
 	return r[strings.Join(args, " ")], nil
 }
 
-func TestCurrentSession(t *testing.T) {
-	root := t.TempDir()
-	wtA := filepath.Join(root, "a")
-	wtB := filepath.Join(root, "b")
-	for _, d := range []string{wtA, wtB} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
+// twoSessions is an app with sessions demo:a and demo:b, whose worktrees are
+// root/a and root/b, and a tmux server on which pane %1 belongs to a.
+func twoSessions(t *testing.T) (a *app.App, root string) {
+	t.Helper()
+	root = t.TempDir()
 	store := &session.Store{Path: filepath.Join(root, "sessions.json")}
 	if err := store.Load(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Put(session.Session{ID: "demo:a", Project: "demo", Name: "a", WorktreePath: wtA, TmuxSession: "moomux-a-1111"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Put(session.Session{ID: "demo:b", Project: "demo", Name: "b", WorktreePath: wtB, TmuxSession: "moomux-b-2222"}); err != nil {
-		t.Fatal(err)
+	for _, n := range []string{"a", "b"} {
+		if err := os.MkdirAll(filepath.Join(root, n, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		s := session.Session{ID: "demo:" + n, Project: "demo", Name: n, WorktreePath: filepath.Join(root, n), TmuxSession: "moomux-" + n + "-1111"}
+		if err := store.Put(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// An untargeted query sees session a, even when the tool shell runs in b.
-	a := &app.App{Store: store, Tmux: &tmux.Client{Runner: stubTmuxRunner{
+	a = &app.App{Store: store, Tmux: &tmux.Client{Runner: stubTmuxRunner{
 		"display-message -p #S":                               "moomux-a-1111\n",
 		"display-message -p -t %1 #{pane_id} #{session_name}": "%1 moomux-a-1111\n",
 		"display-message -p -t %2 #{pane_id} #{session_name}": "%2 unmanaged\n",
 		"display-message -p -t %9 #{pane_id} #{session_name}": "%1 moomux-a-1111\n",
 	}}}
-	subdir := filepath.Join(wtB, "src")
-	if err := os.Mkdir(subdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
+	return a, root
+}
+
+func TestCurrentSession(t *testing.T) {
+	a, root := twoSessions(t)
+	subdir := filepath.Join(root, "b", "src")
 	for _, tc := range []struct {
 		name, pane, cwd, want string
 	}{
@@ -132,6 +133,92 @@ func TestCurrentSession(t *testing.T) {
 				}
 			} else if err != nil || s.ID != tc.want {
 				t.Fatalf("got session %q, error %v; want %q", s.ID, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseParkArgs: agents have run `moomux park --help` to read its options
+// and parked themselves, because park ignored its arguments. Only a session
+// name or --self may get as far as parking anything.
+func TestParseParkArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantName string
+		wantSelf bool
+		wantErr  string
+	}{
+		{"long help", []string{"--help"}, "", false, flag.ErrHelp.Error()},
+		{"short help", []string{"-h"}, "", false, flag.ErrHelp.Error()},
+		{"unknown flag", []string{"--bogus"}, "", false, "not defined"},
+		{"no target", nil, "", false, "--self"},
+		{"two names", []string{"a", "b"}, "", false, "one session"},
+		{"name and self", []string{"-self", "a"}, "", false, "not both"},
+		{"self after a name", []string{"a", "--self"}, "", false, "one session"},
+		{"name", []string{"a"}, "a", false, ""},
+		{"self", []string{"--self"}, "", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			name, self, err := parseParkArgs(tc.args, &out)
+			if tc.wantErr == "" {
+				if err != nil || name != tc.wantName || self != tc.wantSelf {
+					t.Fatalf("got name %q self %v err %v; want %q %v", name, self, err, tc.wantName, tc.wantSelf)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got name %q self %v err %v; want an error containing %q", name, self, err, tc.wantErr)
+			}
+			if errors.Is(err, flag.ErrHelp) && !strings.Contains(out.String(), "moomux park <session>") {
+				t.Fatalf("help printed %q, want the usage", out.String())
+			}
+		})
+	}
+}
+
+// TestParkTarget: a name picks exactly that session, wherever the caller's
+// shell has cd'd, and never the caller's own session: that takes --self,
+// which resolves as currentSession does.
+func TestParkTarget(t *testing.T) {
+	a, root := twoSessions(t)
+	if err := os.MkdirAll(filepath.Join(root, "other-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Put(session.Session{ID: "other:a", Project: "other", Name: "a", WorktreePath: filepath.Join(root, "other-a"), TmuxSession: "moomux-oa-3333"}); err != nil {
+		t.Fatal(err)
+	}
+	inA, inB := filepath.Join(root, "a", "src"), filepath.Join(root, "b", "src")
+	for _, tc := range []struct {
+		name, target string
+		self         bool
+		pane, cwd    string
+		want         string // a session ID, or else a substring of the error
+	}{
+		{"by name", "b", false, "%1", inA, "demo:b"},
+		{"by id", "demo:b", false, "%1", inA, "demo:b"},
+		{"by tmux name", "moomux-b-1111", false, "%1", inA, "demo:b"},
+		{"other project's session by id", "other:a", false, "%1", inA, "other:a"},
+		{"ambiguous name", "a", false, "%1", inA, "several sessions"},
+		{"unknown name", "zzz", false, "%1", inA, "no moomux session named"},
+		{"own session by pane, cwd elsewhere", "demo:a", false, "%1", inB, "--self"},
+		{"pane wins over a cwd inside the target", "b", false, "%1", inB, "demo:b"},
+		{"own session by cwd, no pane", "b", false, "", inB, "--self"},
+		{"self by pane, cwd elsewhere", "", true, "%1", inB, "demo:a"},
+		{"self by cwd, no pane", "", true, "", inB, "demo:b"},
+		{"self outside any session", "", true, "", root, "no moomux session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TMUX_PANE", tc.pane)
+			t.Chdir(tc.cwd)
+			s, err := parkTarget(a, tc.target, tc.self)
+			if strings.Contains(tc.want, ":") {
+				if err != nil || s.ID != tc.want {
+					t.Fatalf("got session %q, err %v; want %q", s.ID, err, tc.want)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got session %q, err %v; want an error containing %q", s.ID, err, tc.want)
 			}
 		})
 	}

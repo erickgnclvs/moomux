@@ -27,7 +27,7 @@ const (
 	spawnSkillDescription  = "Spawn a new moomux worktree and agent session for a delegated task. Use when the user invokes /spawn or asks to delegate work through moomux."
 	reseedSkillDescription = "Re-run this moomux session's worktree-create userscripts with force enabled. Use when the user invokes /reseed or asks to re-seed its worktree."
 
-	killSkillInstructions = `Run ` + "`moomux park`" + ` now, without asking a separate confirmation question first.
+	killSkillInstructions = `Run ` + "`moomux park --self`" + ` now, without asking a separate confirmation question first.
 
 Despite the name, this parks rather than deletes: it stops the tmux session and closes its terminal tab, but keeps the worktree and branch so the session can be reopened later (the same as moomux's own ` + "`x`" + ` key). Report success only if the command succeeded; otherwise say the session was not parked and include the error.
 `

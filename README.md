@@ -309,7 +309,7 @@ For a feature that spans several repositories — one spawned session per repo, 
 | Command | What it does |
 |---|---|
 | `moomux tag [-ticket <url>] [-pr <url>]` | Tag the session whose worktree you are in. With no flags it prints the current ticket and PR; a flag passed empty (`-ticket ''`) clears that tag. Backs `/tag`. |
-| `moomux park` | Stop tmux and close the terminal tab for the current session, keeping its worktree and branch. Same as `x`. Backs `/kill`. |
+| `moomux park <session>` | Stop tmux and close the terminal tab for the named session (its name, `project:name` ID, or tmux name), keeping its worktree and branch. Same as `x`. The session you are running in is refused; `moomux park --self` parks that one, and backs `/kill`. With no session or `--self` it parks nothing. |
 | `moomux reseed` | Re-run the worktree-create [userscripts](#userscripts) for the current session with `MOOMUX_FORCE=1`. Backs `/reseed`. |
 | `moomux serve` | Run the core headless on a unix socket. See [Background core](#background-core). |
 | `moomux ui -socket <path>` | Run the TUI against a `moomux serve` on a specific socket. |
