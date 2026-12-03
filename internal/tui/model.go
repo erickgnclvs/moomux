@@ -279,7 +279,7 @@ func (m *Model) lastVisibleAgent() string {
 // table doesn't mention, so the selector always has at least "default".
 func (m *Model) modelNamesFor(agent string) []string {
 	if agent == "opencode" {
-		if m.projectAt(m.newFormProjIdx) == m.openCodeCatalog.project {
+		if m.projectAt(m.newFormProjIdx) == m.openCodeCatalog.key.project {
 			return m.shownModels(agent, append([]string{"default"}, m.openCodeCatalog.Models...))
 		}
 		return []string{"default"}
@@ -369,7 +369,7 @@ func (m *Model) newFormThinkingNames() []string {
 
 func (m *Model) openCodeAgent() config.OpenCodeAgent {
 	c := m.openCodeCatalog
-	if c.project == m.projectAt(m.newFormProjIdx) && c.agentIdx >= 0 && c.agentIdx < len(c.Agents) {
+	if c.key.project == m.projectAt(m.newFormProjIdx) && c.agentIdx >= 0 && c.agentIdx < len(c.Agents) {
 		return c.Agents[c.agentIdx]
 	}
 	return config.OpenCodeAgent{}
@@ -663,7 +663,7 @@ type Model struct {
 	newFormGeneration       uint64
 	promptPastePending      bool
 	openCodeCatalog         openCodeCatalog
-	openCodeRequest         uint64
+	openCodeDiscoveries     map[openCodeProject]openCodeDiscovery
 	newFormFocus            int // 0=project selector, 1=nameInput, 2=branchInput, 3=baseBranchInput, 4=promptInput, 5=ticketInput, 6=prInput, 7=agent selector, 8=model selector, 9=thinking selector, 10=open-terminal toggle, 11=auto-submit toggle
 	newFormErr              string
 	newFormAgentIdx         int    // index into agentNames; preset to the last agent used
@@ -1515,7 +1515,7 @@ func (m *Model) refreshSessions() {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(listenStatus(m.statusCh), tickFlash())
+	return tea.Batch(listenStatus(m.statusCh), tickFlash(), m.prefetchOpenCodeOptions())
 }
 
 // recheckUpdateCmd is the explicit u press, on top of the core's own hourly
