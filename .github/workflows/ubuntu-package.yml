@@ -9,12 +9,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ubuntu-package-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   package:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,10 +31,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Each runner installs only its own arch's .deb, so build only that.
+      # The full .goreleaser.yaml matrix (linux+darwin x amd64+arm64) on both
+      # runners was 8 builds for 2 used. `release` has no --single-target.
+      - name: Limit the build to this runner's platform
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: yq '.builds[0].goos = ["linux"] | .builds[0].goarch = [strenv(ARCH)]' .goreleaser.yaml > "$RUNNER_TEMP/goreleaser.yaml"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "v2.20.2"
-          args: release --snapshot --clean
+          args: release --snapshot --clean -f ${{ runner.temp }}/goreleaser.yaml
       - name: Install on supported Ubuntu LTS releases
         run: |
           for ubuntu in 24.04 26.04; do
