@@ -476,6 +476,30 @@ func TestIsSystemdService(t *testing.T) {
 	}
 }
 
+// brew services runs the core from a launchd plist whose PATH holds only
+// /opt/homebrew and the system dirs, so an agent in ~/.local/bin was "not
+// found" until the core took the login shell's PATH there too.
+func TestNeedsLoginShellPath(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		systemd bool
+		goos    string
+		ppid    int
+		want    bool
+	}{
+		{"systemd unit", true, "linux", 1234, true},
+		{"launchd service", false, "darwin", 1, true},
+		{"terminal on macOS", false, "darwin", 4321, false},
+		{"terminal on Linux", false, "linux", 4321, false},
+		// Linux init adopts orphans too; only systemd's own check counts there.
+		{"orphan on Linux", false, "linux", 1, false},
+	} {
+		if got := needsLoginShellPath(tc.systemd, tc.goos, tc.ppid); got != tc.want {
+			t.Errorf("%s: needsLoginShellPath = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSpawnAndTagRejectPositionalArgs(t *testing.T) {
 	for name, err := range map[string]error{
 		"spawn": runSpawn([]string{"-project", "p", "stray", "-prompt", "x"}),

@@ -1030,6 +1030,16 @@ func isSystemdService(invocationID, parent string) bool {
 	return invocationID != "" && parent == "systemd"
 }
 
+// needsLoginShellPath reports whether this core was started by a service
+// manager, whose fixed PATH has to be replaced by the login shell's. On
+// macOS, launchd is pid 1 and the parent of every agent it starts (brew
+// services included); a core run from a terminal has its shell as parent.
+// A hand-run core orphaned to launchd also qualifies; the lookup then only
+// re-adds the PATH it already has.
+func needsLoginShellPath(systemd bool, goos string, ppid int) bool {
+	return systemd || (goos == "darwin" && ppid == 1)
+}
+
 // parentComm is the parent process's name on Linux, or "".
 func parentComm() string {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", os.Getppid()))
@@ -1081,6 +1091,7 @@ func runServe(args []string) error {
 	}
 	usagePath := usage.DefaultPath(home)
 	systemd := isSystemdService(os.Getenv("INVOCATION_ID"), parentComm())
+	shellPath := needsLoginShellPath(systemd, runtime.GOOS, os.Getppid())
 	pathReady := make(chan struct{})
 	if systemd {
 		// Restarting the unit (`u`, an upgrade) must not take tmux with it.
@@ -1090,19 +1101,22 @@ func runServe(args []string) error {
 		if scopeWorks(scope, 3*time.Second) {
 			tmux.ServerScope = scope
 		}
-		// The unit's fixed PATH misses agents installed through nvm, npm or
-		// Homebrew. Take the PATH the user's shell sets up, as a terminal
-		// would: alongside newApp, so slow startup files cost less, and in
-		// the scope, so anything they start isn't the unit's. The socket
-		// opens only after it: a session created on the unit's PATH would
-		// report an nvm- or brew-installed agent as missing. loginShellPath's
+	}
+	if shellPath {
+		// A service's fixed PATH misses agents installed through nvm, npm,
+		// Homebrew or ~/.local/bin (the brew services launchd plist sets
+		// only /opt/homebrew and the system dirs). Take the PATH the user's
+		// shell sets up, as a terminal would: alongside newApp, so slow
+		// startup files cost less, and in systemd's scope, so anything they
+		// start isn't the unit's. The socket opens only after it: a session
+		// created on the service's PATH would report an nvm- or brew-installed agent as missing. loginShellPath's
 		// timeout bounds the wait. agent-usage and brew may be on that PATH
 		// only, so look for them after it.
 		go func(scope []string) {
 			if p := loginShellPath(scope, os.Getenv("SHELL")); p != "" {
 				os.Setenv("PATH", p+string(os.PathListSeparator)+os.Getenv("PATH"))
 			} else {
-				slog.Warn("login shell PATH lookup failed; agents use the unit's PATH", "shell", os.Getenv("SHELL"))
+				slog.Warn("login shell PATH lookup failed; agents use the service's PATH", "shell", os.Getenv("SHELL"))
 			}
 			close(pathReady)
 			startAgentUsage(usagePath, agentUsageMarker())
@@ -1115,7 +1129,7 @@ func runServe(args []string) error {
 		return err
 	}
 	go a.EmptyTrash()
-	if !systemd {
+	if !shellPath {
 		startAgentUsage(usagePath, agentUsageMarker())
 	}
 	<-pathReady
