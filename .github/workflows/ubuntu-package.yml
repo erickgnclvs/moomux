@@ -2,8 +2,17 @@ name: Ubuntu package
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    # Smoke-test changes to the package and its build inputs before merge.
+    # Ordinary Go changes are covered by Test; Release builds the shipped .debs.
+    paths:
+      - ".github/workflows/ubuntu-package.yml"
+      - ".github/workflows/release.yml"
+      - ".goreleaser.yaml"
+      - "packaging/**"
+      - "scripts/check-user-service.py"
+      - "go.mod"
+      - "go.sum"
+      - "LICENSE"
   workflow_dispatch:
 
 permissions:
