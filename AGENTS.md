@@ -135,15 +135,17 @@ Every bug fix or non-trivial logic change needs a test that fails without the fi
 
 ## What CI enforces
 
-`.github/workflows/test.yml` gates merges on two jobs. `test` runs on both
-ubuntu and macOS — the app shells out to `tmux` and `git` and is used mostly
-from macOS, and Linux-only CI already hid a real bug (tmux reports a pane cwd
-with symlinks resolved, so every macOS worktree under a symlinked path looked
-like a cwd mismatch and got its live session killed on open; see `samePath` in
-`internal/app/app.go`). It builds, vets, and runs the unit and e2e suites with
-`-race -shuffle=on`. `lint` runs `gofmt`, `staticcheck`, `govulncheck`, and
-`scripts/next_version_test.sh` — the release-versioning rules that ship every
-merge to `main`.
+`.github/workflows/test.yml` checks code PRs and gates releases from `main`.
+`test` vets and runs the unit and e2e suites with `-race -shuffle=on` on both
+Ubuntu and macOS. Linux-only CI already hid a real bug: tmux reports a pane cwd
+with symlinks resolved, so on macOS every worktree under a symlinked path
+looked like a cwd mismatch and got its live session killed on open (see
+`samePath` in `internal/app/app.go`). `lint` runs `gofmt`, `staticcheck`,
+`govulncheck`, and `scripts/next_version_test.sh` — the release-versioning
+rules that ship every merge to `main`.
+
+The Ubuntu package smoke tests run on PRs that touch packaging inputs, or on
+manual dispatch. `release.yml` builds the distributable packages.
 
 ### `./...` does not mean everything
 
@@ -176,8 +178,8 @@ Go versions live in `go.mod` only, in two lines that mean different things:
   this was one pin, `lint` had its own copy, and release builds sat on an
   unsupported go1.24.4 with 36 reachable stdlib CVEs while govulncheck,
   checking the other pin, stayed green.
-- `go 1.x.0` is the minimum for `go install` users. The `min-go` job builds
-  and tests on exactly that version (with `GOTOOLCHAIN: local`, setup-go reads
+- `go 1.x.0` is the minimum for `go install` users. The `min-go` job builds the
+  CLI and runs unit tests on exactly that version (with `GOTOOLCHAIN: local`, setup-go reads
   this line instead). Keep it a `.0` release — a patch minimum refuses
   1.x.0–1.x.(y-1) users for nothing — and raise it only when a dependency or
   the code needs it. Raising it also changes the binary's default `GODEBUG`

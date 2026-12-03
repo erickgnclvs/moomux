@@ -2,6 +2,13 @@ name: Test
 
 on:
   pull_request:
+    # Skip prose-only PRs. This document is embedded in the binary.
+    paths:
+      - "**"
+      - "!README.md"
+      - "!AGENTS.md"
+      - "!docs/**/*.md"
+      - "docs/multi-repo-sessions.md"
   push:
     branches:
       - main
@@ -47,9 +54,6 @@ jobs:
         if: runner.os == 'macOS'
         run: brew list tmux >/dev/null 2>&1 || brew install tmux
 
-      - name: Build
-        run: go build ./...
-
       - name: Vet
         run: go vet ./...
 
@@ -82,8 +86,9 @@ jobs:
       - name: Install runtime dependencies
         run: sudo apt-get update && sudo apt-get install -y tmux sqlite3
 
-      - name: Build
-        run: go version && go build ./...
+      # Link the actual CLI on minimum Go to check the go install entry point.
+      - name: Build CLI
+        run: go version && go build .
 
       - name: Vet
         run: go vet ./... && go vet -tags e2e ./e2e/...
