@@ -20,7 +20,7 @@ description: Park this moomux session (stop tmux, close its tab, keep the worktr
 allowed-tools: Bash(moomux park:*)
 ---
 
-!` + "`moomux park`" + `
+!` + "`moomux park --self`" + `
 `
 
 // ensureCommand writes body to ~/.claude/commands/<name>.md, creating the
