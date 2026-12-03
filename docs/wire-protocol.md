@@ -437,7 +437,8 @@ dialog in its own session file, and Codex and OpenCode v2 report their displayed
 lifecycle state through OSC 7501 in the agent pane. OpenCode's root record
 summarizes the client's tabs, including pending permission requests and question
 forms. The core reads that pane's status with tmux liveness. It uses the SQLite and hook signals when the pane has no
-native status. The timer is a floor, not the
+native status, or when the command that published it has left the pane (an
+agent quit and another started there). The timer is a floor, not the
 primary signal.
 
 ## The pull channel

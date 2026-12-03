@@ -18,8 +18,13 @@ const terminalStateOption = "@moomux_codex_state"
 // SessionStates gets liveness and the latest terminal status together.
 // Every pane contributes liveness. Only a pane with a running output pipe
 // can contribute a status, and a session's other panes must not overwrite it.
+//
+// A status counts only while the command that was in the pane when it was
+// published is still there. The pipe outlives the agent: quit OpenCode, run
+// Claude Code (which publishes nothing) in the same pane, and the last
+// OpenCode "done" would otherwise pin the session forever.
 func (c *Client) SessionStates() map[string]string {
-	out, err := c.Runner.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_pipe_pid}\t#{?pane_pipe,#{"+terminalStateOption+"},}")
+	out, err := c.Runner.Run("list-panes", "-a", "-F", "#{session_name}\t#{pane_pipe_pid}\t#{?pane_pipe,#{"+terminalStateOption+"},}\t#{pane_current_command}")
 	if err != nil {
 		if noServer(out) {
 			return map[string]string{}
@@ -33,11 +38,15 @@ func (c *Client) SessionStates() map[string]string {
 			continue
 		}
 		live[name] = ""
-		pid, report, _ := strings.Cut(pipe, "\t")
-		owner, state, ok := strings.Cut(report, ":")
+		pid, rest, _ := strings.Cut(pipe, "\t")
+		report, current, _ := strings.Cut(rest, "\t")
+		owner, rest, ok := strings.Cut(report, ":")
+		// A report from before the command was recorded has no third field;
+		// it can't be checked, so it's ignored like a stale one.
+		state, cmd, recorded := strings.Cut(rest, ":")
 		// Older tmux versions omit pane_pipe_pid. The reader also removes
 		// its own report on EOF so replacing a pipe retires its status.
-		if ok && (pid == "" || pid == owner) {
+		if ok && recorded && cmd == current && (pid == "" || pid == owner) {
 			live[name] = state
 		}
 	}
@@ -102,7 +111,9 @@ func ReportTerminalState(stream io.Reader, agent, socket, pane string) error {
 			"#{m:"+owner+"*,#{"+terminalStateOption+"}}", "set-option -pu -t "+pane+" "+terminalStateOption)
 	}()
 	return readTerminalState(stream, agent, func(state watcher.State) error {
-		_, err := ExecRunner().Run("-S", socket, "set-option", "-p", "-t", pane, terminalStateOption, owner+state.String())
+		// -F stamps the pane's command; SessionStates drops the report once
+		// that command has left the pane.
+		_, err := ExecRunner().Run("-S", socket, "set-option", "-p", "-F", "-t", pane, terminalStateOption, owner+state.String()+":#{pane_current_command}")
 		return err
 	})
 }
