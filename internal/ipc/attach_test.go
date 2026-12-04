@@ -71,6 +71,66 @@ func TestAttachWithoutATmuxSessionErrors(t *testing.T) {
 	}
 }
 
+// reviveCounter answers Capture only when live, and counts revivals.
+type reviveCounter struct {
+	*fakeBackend
+	live    bool
+	ensured int
+}
+
+func (r *reviveCounter) Capture(ids []string) map[string]string {
+	if !r.live {
+		return map[string]string{}
+	}
+	return r.fakeBackend.Capture(ids)
+}
+func (r *reviveCounter) EnsureTmux(id string) (string, error) {
+	r.ensured++
+	return r.fakeBackend.EnsureTmux(id)
+}
+
+func newReviveCounter(live bool) *reviveCounter {
+	return &reviveCounter{live: live, fakeBackend: &fakeBackend{
+		sessions: []session.Session{{ID: "moomux:a", TmuxSession: "moomux-a"}},
+	}}
+}
+
+// AttachExisting is what a client sends when nobody asked to start anything —
+// a reconnect after the phone slept, an automatic attach on selection. On a
+// parked session it must answer an error line, which ends the client's
+// retries, and must never revive it the way Attach does.
+func TestAttachExistingRefusesAParkedSessionWithoutReviving(t *testing.T) {
+	b := newReviveCounter(false)
+	c, _ := serve(t, &Server{Backend: b})
+	att, err := c.AttachExisting("moomux:a", 80, 24)
+	if err == nil {
+		att.Close()
+		t.Fatal("AttachExisting on a parked session must fail")
+	}
+	if !strings.Contains(err.Error(), "not live") {
+		t.Fatalf("err = %v", err)
+	}
+	if b.ensured != 0 {
+		t.Fatalf("AttachExisting revived the session (%d EnsureTmux calls)", b.ensured)
+	}
+}
+
+// A live session gets past the liveness check to the same tmux name Attach
+// uses, without EnsureTmux; Attach itself still revives.
+func TestAttachTargetRevivesOnlyForAttach(t *testing.T) {
+	b := newReviveCounter(true)
+	srv := &Server{Backend: b}
+	if name, err := srv.attachTarget("moomux:a", false); err != nil || name != "moomux-a" {
+		t.Fatalf("attachTarget(live, no revive) = %q, %v", name, err)
+	}
+	if b.ensured != 0 {
+		t.Fatalf("no-revive attach called EnsureTmux %d times", b.ensured)
+	}
+	if _, err := srv.attachTarget("moomux:a", true); err != nil || b.ensured != 1 {
+		t.Fatalf("Attach: err %v, %d EnsureTmux calls, want 1", err, b.ensured)
+	}
+}
+
 // `moomux ui -socket 100.x.y.z:45876` is how the tailnet listener is tested
 // without a phone, so the client has to reach both transports — and a socket
 // path must never be mistaken for an address.
