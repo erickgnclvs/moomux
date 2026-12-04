@@ -259,6 +259,12 @@ func (s *Server) handle(c net.Conn) {
 		s.attach(c, attachInput(dec, r), req.Args)
 		return
 	}
+	if req.Method == "Conversation" {
+		// dec.Buffered() first, as for Watch: the decoder may already hold
+		// bytes past the request, and EOF on this reader is the hang-up.
+		s.conversation(c, io.MultiReader(dec.Buffered(), r), req.Args.ID)
+		return
+	}
 	// Pair opens the core to the tailnet, so it is a decision made at this
 	// machine: a request from the tailnet listener — already the far side
 	// of that door — is refused out loud, never quietly ignored. The

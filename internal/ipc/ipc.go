@@ -5,9 +5,11 @@
 // orchestration core without linking any Go.
 //
 // Wire format is one JSON request line in, one JSON response line out, then
-// the connection closes. The exception is "Watch", which streams
+// the connection closes. The exceptions are "Watch", which streams
 // sessionview.Snapshot lines until the client hangs up, and accepts nudge
-// lines back on the same connection.
+// lines back on the same connection; "Conversation", which streams one
+// Claude session's transcript as chat.Frame appends the same way; and
+// "Attach", after which the connection is a pty.
 package ipc
 
 import (
