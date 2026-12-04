@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -75,6 +76,9 @@ type Server struct {
 
 	// ioTimeout overrides requestTimeout when non-zero; tests shrink it.
 	ioTimeout time.Duration
+
+	// heartbeat overrides watchHeartbeat when non-zero; tests shrink it.
+	heartbeat time.Duration
 }
 
 // requestTimeout bounds how long an admitted peer may take to send its
@@ -102,6 +106,18 @@ func (s *Server) timeout() time.Duration {
 		return s.ioTimeout
 	}
 	return requestTimeout
+}
+
+// watchHeartbeat is the longest Watch goes without a frame while nothing
+// changes. Clients that applied a write optimistically compare poll_time
+// against it, so an unchanged answer still has to reach them eventually.
+const watchHeartbeat = 30 * time.Second
+
+func (s *Server) heartbeatEvery() time.Duration {
+	if s.heartbeat != 0 {
+		return s.heartbeat
+	}
+	return watchHeartbeat
 }
 
 // subscribe registers a channel for snapshots, starting the source on the
@@ -616,6 +632,7 @@ func (s *Server) stream(c net.Conn, r io.Reader) {
 	defer cancel()
 	ch := s.subscribe()
 	defer s.unsubscribe(ch)
+	var nudged atomic.Bool
 	go func() {
 		defer cancel() // returns when the peer closes
 		dec := json.NewDecoder(r)
@@ -625,14 +642,30 @@ func (s *Server) stream(c net.Conn, r io.Reader) {
 				return
 			}
 			if n.Nudge {
+				// Before Source.Nudge, so the snapshot it causes finds it set.
+				nudged.Store(true)
 				s.Source.Nudge()
 			}
 		}
 	}()
 	enc := json.NewEncoder(c)
+	var last []byte
+	var lastSent time.Time
 	for {
 		select {
 		case snap := <-ch:
+			// Most ticks change nothing but poll_time, and the whole list is
+			// hundreds of KB: resent three times a second that was ~3 GB an
+			// hour to a phone on cellular. Skip a repeat, except as a nudge's
+			// answer (clients time out waiting for one) and once per heartbeat.
+			key := snap
+			key.PollTime = time.Time{}
+			b, err := json.Marshal(key)
+			answer := nudged.Swap(false)
+			if err == nil && bytes.Equal(b, last) && !answer && time.Since(lastSent) < s.heartbeatEvery() {
+				continue
+			}
+			last, lastSent = b, time.Now()
 			_ = c.SetWriteDeadline(time.Now().Add(s.timeout()))
 			if err := enc.Encode(snap); err != nil {
 				return
