@@ -412,6 +412,22 @@ displays, with no compile error on either side. The names also match the
 per-state colour keys `Themes` serves, so a client gets one vocabulary
 instead of two.
 
+### Repeats are skipped
+
+Most ticks change nothing but `poll_time`, and a snapshot is hundreds of KB.
+Sent on every tick, that was about 0.8 MB/s to a phone on the tailnet, or
+about 3 GB an hour on cellular. So a connection skips a snapshot that matches
+the last one it sent, ignoring `poll_time`, with two exceptions:
+
+- **A nudge is always answered**, even with an unchanged snapshot. Clients
+  wait for that frame and treat silence as a dead connection.
+- **A heartbeat.** An unchanged snapshot still goes out at least every 30 s
+  (`watchHeartbeat`), so a client that applied a write optimistically hears
+  the core's answer.
+
+Don't infer liveness from frame spacing: frames can be up to 30 s apart. To
+check the connection, nudge and wait for the answer.
+
 ### Nudge: the client's half of the stream
 
 The stream isn't one-way. Any line a client writes on a live `Watch`

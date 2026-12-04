@@ -983,6 +983,124 @@ func TestWatchNudgeInTheSamePacketAsTheRequest(t *testing.T) {
 	t.Fatal("nudge sent alongside the request never reached the source")
 }
 
+// pushSource hands the server exactly the snapshots a test sends it.
+type pushSource struct {
+	in     chan sessionview.Snapshot
+	nudges atomic.Int64
+}
+
+func (p *pushSource) Nudge() { p.nudges.Add(1) }
+
+func (p *pushSource) Run(ctx context.Context, out chan<- sessionview.Snapshot) {
+	for {
+		select {
+		case s := <-p.in:
+			select {
+			case out <- s:
+			case <-ctx.Done():
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// watchRaw opens a Watch on the wire and returns a reader for its lines.
+func watchRaw(t *testing.T, sock string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if _, err := conn.Write([]byte(`{"method":"Watch"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	return conn, bufio.NewReader(conn)
+}
+
+// nextSnap reads one snapshot line, or reports none within wait.
+func nextSnap(t *testing.T, conn net.Conn, r *bufio.Reader, wait time.Duration) (sessionview.Snapshot, bool) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(wait))
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		return sessionview.Snapshot{}, false
+	}
+	var snap sessionview.Snapshot
+	if err := json.Unmarshal(line, &snap); err != nil {
+		t.Fatalf("bad snapshot line %q: %v", line, err)
+	}
+	return snap, true
+}
+
+// Most ticks change nothing but poll_time. Resending the whole list anyway
+// was ~0.8 MB/s to a phone on a tailnet: about 3 GB an hour on cellular.
+func TestWatchSkipsASnapshotThatOnlyMovedPollTime(t *testing.T) {
+	src := &pushSource{in: make(chan sessionview.Snapshot)}
+	c, _ := start(t, &fakeBackend{}, &config.Config{}, src)
+	conn, r := watchRaw(t, c.Socket)
+
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now()}
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now().Add(time.Second)}
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Done), PollTime: time.Now().Add(2 * time.Second)}
+
+	for i, want := range []watcher.State{watcher.Working, watcher.Done} {
+		snap, ok := nextSnap(t, conn, r, 3*time.Second)
+		if !ok {
+			t.Fatalf("snapshot %d: none arrived", i)
+		}
+		if got := snap.Views["moomux:a"].State; got != want {
+			t.Fatalf("snapshot %d: state %v, want %v (an unchanged snapshot was resent)", i, got, want)
+		}
+	}
+}
+
+// A nudge is answered with a snapshot even when nothing changed: the Tauri
+// client treats no answer within 5 s as a dead connection and reconnects.
+func TestWatchAnswersANudgeWhenNothingChanged(t *testing.T) {
+	src := &pushSource{in: make(chan sessionview.Snapshot)}
+	c, _ := start(t, &fakeBackend{}, &config.Config{}, src)
+	conn, r := watchRaw(t, c.Socket)
+
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now()}
+	if _, ok := nextSnap(t, conn, r, 3*time.Second); !ok {
+		t.Fatal("no first snapshot")
+	}
+	if _, err := conn.Write([]byte(`{"nudge":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); src.nudges.Load() == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("nudge never reached the source")
+		}
+	}
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now().Add(time.Second)}
+	if _, ok := nextSnap(t, conn, r, 3*time.Second); !ok {
+		t.Fatal("nudge went unanswered because the snapshot was unchanged")
+	}
+}
+
+// An unchanged snapshot still goes out once per heartbeat, so a client
+// that applied something optimistically hears the core's answer.
+func TestWatchResendsAnUnchangedSnapshotEachHeartbeat(t *testing.T) {
+	src := &pushSource{in: make(chan sessionview.Snapshot)}
+	b := &fakeBackend{cfg: &config.Config{}}
+	c, _ := serve(t, &Server{Backend: b, Config: snapshotter(b, b.cfg), Source: src, heartbeat: 50 * time.Millisecond})
+	conn, r := watchRaw(t, c.Socket)
+
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now()}
+	if _, ok := nextSnap(t, conn, r, 3*time.Second); !ok {
+		t.Fatal("no first snapshot")
+	}
+	time.Sleep(100 * time.Millisecond)
+	src.in <- sessionview.Snapshot{Views: view("moomux:a", watcher.Working), PollTime: time.Now().Add(time.Second)}
+	if _, ok := nextSnap(t, conn, r, 3*time.Second); !ok {
+		t.Fatal("no snapshot after the heartbeat interval")
+	}
+}
+
 // Diff's and ReadBaseFile's wire shapes are a contract with the Swift
 // client, which decodes these exact keys — pinned on the raw bytes, not
 // through Client, which would round-trip a renamed tag without noticing. A
