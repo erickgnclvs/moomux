@@ -149,7 +149,9 @@ theme. 49 methods, dispatched by name.
 **Push — the `Watch` stream.** Used for the things that *are true right now*:
 what every session is doing, what its worktree looks like, what order to show
 them in. Opened with `{"method": "Watch"}`, then one
-`sessionview.Snapshot` per line until the client hangs up.
+`sessionview.Snapshot` per line until the client hangs up. `Conversation` is
+the one other stream: one Claude session's transcript as chat items, sent as
+appends rather than absolute state. See "Conversation" below.
 
 **Raw — the `Attach` pty.** Used for the one thing that is neither state nor
 an action: a live terminal. One request line in, one response line back, and
@@ -622,7 +624,8 @@ empty — it replaces `~/.config`, it does not add to it), then
 and `theme =` is not resolved: the client handles themes itself, and ghostty's
 embedded loader ignores includes anyway.
 
-`Attach` is a method name too, but it is not on this channel — see below.
+`Attach` and `Conversation` are method names too, but they are not on this
+channel — see below.
 
 `CreateSession`'s `Name` may be empty. With a `Branch`, the core names the
 session after the branch; with no `Branch` but a `Prompt`, after the
@@ -860,6 +863,78 @@ No framing, no length prefixes, no multiplexing: a second thing to say means
 a second connection. That is deliberate, and it is what makes a phone's
 terminal a `receive`/`write` pair of closures over a socket rather than a
 protocol to implement.
+
+### `Conversation`: a Claude session as chat, appended
+
+```jsonc
+// request
+{"method": "Conversation", "args": {"id": "moomux:a"}}
+
+// first line: ok, or one error and the connection closes
+{"result": {"ok": true}}
+{"err": "no claude conversation found for this session"}
+
+// then one frame per line, until either side hangs up
+{"reset": true,  "more": true,  "items": [ /* the newest 300 */ ]}
+{"reset": false, "more": false, "items": [ /* what Claude appended */ ]}
+```
+
+A read-only chat view of a live Claude session: the core finds the session's
+transcript, sends its newest 300 items, then checks the file every 500 ms and
+sends what was appended. Nothing is ever written to the agent; Attach is
+still the only way to type into it.
+
+Which transcript: Claude's own per-process record,
+`~/.claude/sessions/<pid>.json` (`CLAUDE_CONFIG_DIR` moves it), names the
+conversation each running Claude has open by `cwd` and `sessionId`, and the
+tmux pane it runs in (`tmux`). The newest record for the session's worktree
+wins, preferring one whose tmux session is this session's: a plain project
+runs every session in one folder, so a record naming another tmux session is
+never used. The core asks again every 2 s, so a `/clear` (which starts a new
+conversation) switches the stream.
+`Session.Conversation`'s pinned ID is the fallback — it is set only by Start
+fresh, so most sessions never have one. Neither found, or no transcript
+written yet, is the error above. Other agents answer `chat works with claude
+sessions only, for now`; an unknown id answers `unknown session`. A core
+older than this answers `unknown method "Conversation"`.
+
+**Frames are appends, not absolute state.** `Watch` resends the whole
+snapshot because it is small; a transcript reaches 24 MB, too much to resend
+on every change. So the client keeps a list and each frame says what to do
+with it: `reset: true` replaces the list (the first frame, a new conversation
+after `/clear`, or a file that shrank), `reset: false` extends it. `more:
+true` says older items exist that were not sent. `items` is always a list,
+never `null`. A line Claude is halfway through writing is held back until its
+newline arrives, so no item is ever sent half-built.
+
+An item is one content block of one transcript entry (`internal/chat`,
+`chat.Item`):
+
+| Field | Set for |
+| --- | --- |
+| `id` | all: the entry's `uuid`, `:`, the block's index; stable across resets |
+| `ts` | all: the entry's `timestamp`, as written |
+| `role` | all: `user` or `assistant` |
+| `kind` | all: `text`, `thinking`, `tool_call`, `tool_result`, `note`, `unknown` |
+| `text` | text, thinking, a tool call's input JSON, a tool's output, a note's body, an unknown block's raw JSON |
+| `tool` | `tool_call`: the tool's name |
+| `summary` | `tool_call`: one line from its input; `note`: a tag name, `compacted` or `image`; `unknown`: the block type |
+| `tool_id` | `tool_call`, `tool_result`: pairs a result with its call |
+| `error` | `tool_result` that failed |
+| `images` | how many images were left out: images are never sent |
+| `cut` | `text` was capped at 16 KiB |
+
+All but the first four are omitted when empty. Meta and sidechain entries,
+empty thinking (most thinking blocks carry only a signature) and
+whitespace-only text are skipped. User text that opens with a tag
+(`<task-notification>`, `<command-name>`, shell output) is harness output, so
+it is a `note`. Tool output is untrusted: a client puts it on screen as text,
+never as HTML.
+
+**The hang-up is the only way to stop it.** The client writes nothing after
+its request; the core reads the connection only to notice it close, and then
+stops polling. As with `Watch`, each write has a deadline, so a client that
+stops reading is dropped rather than holding a goroutine forever.
 
 ### What terminates a request
 

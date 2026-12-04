@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/erickgnclvs/moomux/internal/prompt"
 )
 
 func sql(t *testing.T, db, statement string) {
@@ -117,5 +119,154 @@ func TestUnreadableHistoryNeverMeansEmpty(t *testing.T) {
 	sql(t, db, "CREATE TABLE unknown_schema (id TEXT);")
 	if _, err := New("codex", "/work"); err == nil {
 		t.Fatal("unreadable history treated as no old conversations")
+	}
+}
+
+// claudeRoot points CLAUDE_CONFIG_DIR at a scratch dir for one test.
+func claudeRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
+	return root
+}
+
+// liveSession writes Claude's per-process file, ~/.claude/sessions/<pid>.json.
+func liveSession(t *testing.T, root, pid, cwd, id string, updatedAt int64) {
+	t.Helper()
+	liveSessionIn(t, root, pid, cwd, id, updatedAt, "")
+}
+
+// liveSessionIn is liveSession for a Claude running in tmux pane pane
+// ("<session>:@<window>.%<pane>", as Claude records it); "" leaves it out.
+func liveSessionIn(t *testing.T, root, pid, cwd, id string, updatedAt int64, pane string) {
+	t.Helper()
+	dir := filepath.Join(root, "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tmux := ""
+	if pane != "" {
+		tmux = fmt.Sprintf(`,"tmux":%q`, pane)
+	}
+	body := fmt.Sprintf(`{"pid":%s,"sessionId":%q,"cwd":%q,"status":"idle","updatedAt":%d%s}`, pid, id, cwd, updatedAt, tmux)
+	if err := os.WriteFile(filepath.Join(dir, pid+".json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// transcriptFile creates conversation id's transcript for cwd and returns its path.
+func transcriptFile(t *testing.T, root, cwd, id string) string {
+	t.Helper()
+	dir := filepath.Join(root, "projects", prompt.EncodeCwd(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, id+".jsonl")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestClaudeTranscriptPrefersLiveSession(t *testing.T) {
+	root := claudeRoot(t)
+	cwd, other := "/work/a", "/work/b"
+	liveSession(t, root, "1", cwd, "old", 1000)
+	liveSession(t, root, "2", cwd, "new", 2000) // after /clear: same process dir, newer id
+	liveSession(t, root, "3", other, "elsewhere", 3000)
+	for _, id := range []string{"old", "pinned"} {
+		transcriptFile(t, root, cwd, id)
+	}
+	transcriptFile(t, root, other, "elsewhere")
+	want := transcriptFile(t, root, cwd, "new")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestClaudeTranscriptMatchesRealpath(t *testing.T) {
+	root := claudeRoot(t)
+	real := t.TempDir()
+	if r, err := filepath.EvalSymlinks(real); err == nil {
+		real = r // macOS: /var is a link to /private/var
+	}
+	link := filepath.Join(t.TempDir(), "wt")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	// Claude records the cwd it sees, with symlinks resolved.
+	liveSession(t, root, "1", real, "live", 1000)
+	want := transcriptFile(t, root, real, "live")
+	got, err := ClaudeTranscript(link, "moomux-a", "")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestClaudeTranscriptFallsBackToPinned(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/a"
+	liveSession(t, root, "3", "/work/b", "elsewhere", 3000)
+	if err := os.WriteFile(filepath.Join(root, "sessions", "4.json"), []byte("{half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := transcriptFile(t, root, cwd, "pinned")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestClaudeTranscriptNone(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/a"
+	// A live session whose transcript is not written yet, and a pinned id
+	// with no file: neither is a conversation to show.
+	// A pinned transcript that exists is older than the live one: showing
+	// it would show the wrong conversation.
+	liveSession(t, root, "1", cwd, "unsaved", 1000)
+	transcriptFile(t, root, cwd, "older")
+	for _, pinned := range []string{"", "missing", "older"} {
+		_, err := ClaudeTranscript(cwd, "moomux-a", pinned)
+		if err == nil || err.Error() != "no claude conversation found for this session" {
+			t.Fatalf("ClaudeTranscript(%q) err = %v, want the not-found error", pinned, err)
+		}
+	}
+}
+
+// A plain project runs every session in the same folder: each session's
+// chat is its own Claude, found by the tmux session Claude records, never
+// whichever Claude in that folder changed last.
+func TestClaudeTranscriptSharedFolderPicksOwnTmuxSession(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/plain"
+	liveSessionIn(t, root, "1", cwd, "mine", 1000, "moomux-a:@1.%1")
+	liveSessionIn(t, root, "2", cwd, "theirs", 2000, "moomux-b:@2.%2")
+	liveSession(t, root, "3", cwd, "untagged", 3000)
+	for _, id := range []string{"theirs", "untagged", "pinned"} {
+		transcriptFile(t, root, cwd, id)
+	}
+	want := transcriptFile(t, root, cwd, "mine")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+}
+
+// A parked session sharing a folder with a live one shows its own pinned
+// conversation, not the live neighbour's.
+func TestClaudeTranscriptSharedFolderSkipsOtherSessions(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/plain"
+	liveSessionIn(t, root, "2", cwd, "theirs", 2000, "moomux-b:@2.%2")
+	transcriptFile(t, root, cwd, "theirs")
+	want := transcriptFile(t, root, cwd, "pinned")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+	if _, err := ClaudeTranscript(cwd, "moomux-a", ""); err == nil {
+		t.Fatal("with nothing pinned, the neighbour's conversation was shown")
 	}
 }

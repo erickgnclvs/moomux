@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -90,16 +91,11 @@ func Resolve(r Reference, cwd string) (Reference, error) {
 // ClaudeSaved distinguishes a preassigned but still empty conversation from
 // one that can be resumed. Never fall back to --continue.
 func ClaudeSaved(cwd, id string) (bool, error) {
-	home, err := os.UserHomeDir()
+	root, err := claudeDir()
 	if err != nil {
 		return false, err
 	}
-	root := os.Getenv("CLAUDE_CONFIG_DIR")
-	if root == "" {
-		root = filepath.Join(home, ".claude")
-	}
-	paths := cwdPaths(cwd)
-	for _, p := range paths {
+	for _, p := range cwdPaths(cwd) {
 		encoded := prompt.EncodeCwd(p)
 		_, err := os.Stat(filepath.Join(root, "projects", encoded, id+".jsonl"))
 		if err == nil {
@@ -110,6 +106,80 @@ func ClaudeSaved(cwd, id string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// ClaudeTranscript is the transcript a read-only chat view shows for the
+// Claude session in cwd. It may pick by recency where Resolve must not,
+// because it never resumes anything, and what it picks among is Claude's
+// own per-process record of the conversation each running Claude has open
+// (sessions/<pid>.json): the newest one for cwd is the conversation on
+// screen, and it follows /clear, which a pinned ID does not. The pinned ID,
+// set only by Start fresh, is the fallback when no process record names cwd.
+// A live ID whose transcript is not written yet is not traded for an older
+// pinned one: that would show the wrong conversation.
+//
+// A plain project runs every session in one folder, so cwd alone can name
+// a neighbour's Claude. Claude records the tmux pane it runs in
+// ("<session>:@<window>.%<pane>"): a record naming tmuxSession is this
+// session's and wins; one naming another tmux session is never used; one
+// with no pane (an older Claude, or one outside tmux) counts only when no
+// record names tmuxSession.
+func ClaudeTranscript(cwd, tmuxSession, pinnedID string) (string, error) {
+	root, err := claudeDir()
+	if err != nil {
+		return "", err
+	}
+	paths := cwdPaths(cwd)
+	// rank: 1 names this tmux session, 0 names none; newest is within rank.
+	id, rank, newest := pinnedID, -1, int64(-1)
+	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*.json"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var live struct {
+			CWD       string `json:"cwd"`
+			SessionID string `json:"sessionId"`
+			UpdatedAt int64  `json:"updatedAt"`
+			Tmux      string `json:"tmux"`
+		}
+		// Half-written (Claude mid-save) or foreign files are skipped.
+		if json.Unmarshal(data, &live) != nil || live.SessionID == "" || !slices.Contains(paths, filepath.Clean(live.CWD)) {
+			continue
+		}
+		r := 0
+		if live.Tmux != "" {
+			if name, _, _ := strings.Cut(live.Tmux, ":"); name != tmuxSession {
+				continue
+			}
+			r = 1
+		}
+		if r > rank || r == rank && live.UpdatedAt > newest {
+			id, rank, newest = live.SessionID, r, live.UpdatedAt
+		}
+	}
+	// The ID becomes a file name: one that is not a bare name names nothing.
+	if id != "" && filepath.Base(id) == id && id != ".." {
+		for _, p := range paths {
+			t := filepath.Join(root, "projects", prompt.EncodeCwd(p), id+".jsonl")
+			if _, err := os.Stat(t); err == nil {
+				return t, nil
+			}
+		}
+	}
+	return "", errors.New("no claude conversation found for this session")
+}
+
+func claudeDir() (string, error) {
+	if root := os.Getenv("CLAUDE_CONFIG_DIR"); root != "" {
+		return root, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude"), nil
 }
 
 func cwdPaths(cwd string) []string {
