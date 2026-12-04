@@ -1,0 +1,101 @@
+name: macOS CLI icon validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: Public age recipient (age1...) for the encrypted test bundle
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bundle:
+    # This job uses the production signing key. Only sign from the default branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the Apple Silicon CLI bundle
+        env:
+          CGO_ENABLED: '0'
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          APP="$RUNNER_TEMP/Moomux CLI.app"
+          printf 'APP=%s\n' "$APP" >> "$GITHUB_ENV"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp packaging/macos-cli/Info.plist "$APP/Contents/"
+          cp packaging/macos-cli/icon.icns "$APP/Contents/Resources/"
+          plutil -lint "$APP/Contents/Info.plist"
+          go build -trimpath -ldflags '-s -w -X main.version=dev-cli-icon' -o "$APP/Contents/MacOS/moomux" .
+
+      - name: Prepare the signing and encryption tools
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          signer=apple-codesign-0.29.0-aarch64-apple-darwin
+          curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/$signer.tar.gz" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/$signer.tar.gz"
+          (
+            cd "$RUNNER_TEMP"
+            echo "d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a  $signer.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$signer.tar.gz"
+          )
+          GOBIN="$RUNNER_TEMP" go install filippo.io/age/cmd/age@v1.3.1
+          # Validate the supplied recipient before using the release signing key.
+          "$RUNNER_TEMP/age" --recipient "$RECIPIENT" </dev/null >/dev/null
+
+      - name: Sign the bundle using the existing CLI release certificate
+        env:
+          P12: ${{ secrets.MACOS_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          : "${P12:?MACOS_SIGN_P12 is missing}" "${P12_PASSWORD:?MACOS_SIGN_P12_PASSWORD is missing}"
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/moomux-signing.XXXXXXXX")"
+          trap 'rm -f "$signing_dir/sign.p12" "$signing_dir/sign.pass"; rmdir "$signing_dir"' EXIT
+          printf '%s' "$P12" | base64 -D > "$signing_dir/sign.p12"
+          printf '%s' "$P12_PASSWORD" > "$signing_dir/sign.pass"
+          "$RUNNER_TEMP/apple-codesign-0.29.0-aarch64-apple-darwin/rcodesign" sign \
+            --p12-file "$signing_dir/sign.p12" --p12-password-file "$signing_dir/sign.pass" "$APP"
+
+      - name: Verify the production CLI requirement and command-line entry point
+        env:
+          # From `codesign -dr -` on the released 0.6.118 CLI.
+          RELEASE_REQUIREMENT: identifier "io.github.erickgnclvs.moomux" and certificate root = H"132b24699485316a00d60c05ab6204e2dd96ef24"
+        run: |
+          codesign --verify --strict --verbose=2 --test-requirement "=$RELEASE_REQUIREMENT" "$APP"
+          mkdir "$RUNNER_TEMP/cli-bin"
+          ln -s "$APP/Contents/MacOS/moomux" "$RUNNER_TEMP/cli-bin/moomux"
+          "$RUNNER_TEMP/cli-bin/moomux" --version
+
+      - name: Encrypt the validation archive for the requester
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          tar -czf - -C "$RUNNER_TEMP" "$(basename "$APP")" |
+            "$RUNNER_TEMP/age" --recipient "$RECIPIENT" --output "$RUNNER_TEMP/moomux-cli-icon.tar.gz.age"
+
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: moomux-cli-icon
+          path: ${{ runner.temp }}/moomux-cli-icon.tar.gz.age
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
