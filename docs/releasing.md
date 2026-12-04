@@ -80,3 +80,42 @@ gh secret set MACOS_SIGN_P12_PASSWORD
 Keep the same signing certificate across releases when you can. The macOS
 permission grants described in the README survive upgrades only while the
 signature stays the same.
+
+## Validate the macOS CLI icon
+
+The manual `macos-cli-icon.yml` workflow builds an Apple Silicon `.app` around
+the Go CLI and signs it with the existing CLI release certificate. The icon
+comes from `moomux-tauri/src-tauri/icons/icon.icns`. This workflow doesn't
+publish a release or change Homebrew.
+
+On the test Mac, generate a throwaway `age` identity. Pass only its public
+recipient to GitHub; this keeps the contents of the Actions artifact private
+even though the repository is public.
+
+```bash
+mkdir -p .build
+go run filippo.io/age/cmd/age-keygen@v1.3.1 -o .build/cli-icon.agekey
+recipient="$(go run filippo.io/age/cmd/age-keygen@v1.3.1 -y .build/cli-icon.agekey)"
+gh workflow run macos-cli-icon.yml --ref main -f recipient="$recipient"
+```
+
+Once the run succeeds, download its `moomux-cli-icon` artifact and decrypt it:
+
+```bash
+gh run download RUN_ID -n moomux-cli-icon -D .build/cli-icon-check
+cd .build/cli-icon-check
+go run filippo.io/age/cmd/age@v1.3.1 --decrypt -i ../cli-icon.agekey \
+  -o moomux-cli-icon.tar.gz moomux-cli-icon.tar.gz.age
+tar -xzf moomux-cli-icon.tar.gz
+codesign --verify --strict 'Moomux CLI.app'
+ln -s 'Moomux CLI.app/Contents/MacOS/moomux' moomux
+./moomux --version
+```
+
+The workflow checks the bundle against the installed CLI's release signing
+requirement. Before switching Homebrew to the bundle, use the temporary
+symlink on the test Mac to re-run an operation that previously used an existing
+CLI permission grant. Verify that macOS doesn't ask for it again. Also check
+the icon on a fresh **Privacy & Security → App Management** entry attributed
+to the bundled CLI, using a disposable app as the update target. Finder's
+icon and a passing signature check don't verify either of those behaviors.
