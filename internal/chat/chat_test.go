@@ -32,6 +32,7 @@ func blocks(bs ...map[string]any) []map[string]any { return bs }
 func TestParse(t *testing.T) {
 	serverTool := map[string]any{"type": "server_tool_use", "id": "srv_1", "name": "web_search"}
 	serverRaw, _ := json.Marshal(serverTool)
+	result := map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}
 	cases := []struct {
 		name string
 		line []byte
@@ -80,6 +81,39 @@ func TestParse(t *testing.T) {
 			[]Item{
 				{ID: "u1:0", TS: ts, Role: "user", Kind: "text", Text: "look"},
 				{ID: "u1:1", TS: ts, Role: "user", Kind: "note", Summary: "image", Images: 1}}},
+		{"Edit's structuredPatch is the result's patch",
+			tline(t, "user", blocks(result), map[string]any{"toolUseResult": map[string]any{
+				"filePath": "/w/a.go", "oldString": "old", "newString": "new",
+				"structuredPatch": []any{map[string]any{"oldStart": 219, "oldLines": 3, "newStart": 219, "newLines": 3,
+					"lines": []string{" ctx", "-old", "+new"}}}}}),
+			[]Item{{ID: "u1:0", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_1", Text: "ok",
+				Patch: []Patch{{File: "/w/a.go", Hunks: []Hunk{{OldStart: 219, NewStart: 219, Lines: []string{" ctx", "-old", "+new"}}}}}}}},
+		{"Bash's bashEditDiff is the result's patch, with more_files",
+			tline(t, "user", blocks(result), map[string]any{"toolUseResult": map[string]any{
+				"stdout": "", "bashEditDiff": map[string]any{"moreFiles": 2, "files": []any{
+					map[string]any{"filePath": "/w/a.go", "hunks": []any{
+						map[string]any{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2, "lines": []string{" a", "+b"}},
+						map[string]any{"oldStart": 9, "oldLines": 1, "newStart": 10, "newLines": 0, "lines": []string{"-z"}}}},
+					map[string]any{"filePath": "/w/b.go", "hunks": []any{
+						map[string]any{"oldStart": 3, "oldLines": 1, "newStart": 3, "newLines": 1, "lines": []string{"-x", "+y"}}}}}}}}),
+			[]Item{{ID: "u1:0", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_1", Text: "ok", MoreFiles: 2,
+				Patch: []Patch{
+					{File: "/w/a.go", Hunks: []Hunk{{OldStart: 1, NewStart: 1, Lines: []string{" a", "+b"}}, {OldStart: 9, NewStart: 10, Lines: []string{"-z"}}}},
+					{File: "/w/b.go", Hunks: []Hunk{{OldStart: 3, NewStart: 3, Lines: []string{"-x", "+y"}}}}}}}},
+		{"bashEditDiff without files gives no patch",
+			tline(t, "user", blocks(result), map[string]any{"toolUseResult": map[string]any{
+				"bashEditDiff": map[string]any{"files": []any{}, "moreFiles": 0}}}),
+			[]Item{{ID: "u1:0", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_1", Text: "ok"}}},
+		{"string toolUseResult gives no patch",
+			tline(t, "user", blocks(result), map[string]any{"toolUseResult": "Error: file not found"}),
+			[]Item{{ID: "u1:0", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_1", Text: "ok"}}},
+		{"a patch is not guessed onto one of several results",
+			tline(t, "user", blocks(result, map[string]any{"type": "tool_result", "tool_use_id": "toolu_2", "content": "ok"}),
+				map[string]any{"toolUseResult": map[string]any{"filePath": "/w/a.go",
+					"structuredPatch": []any{map[string]any{"oldStart": 1, "newStart": 1, "lines": []string{"+a"}}}}}),
+			[]Item{
+				{ID: "u1:0", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_1", Text: "ok"},
+				{ID: "u1:1", TS: ts, Role: "user", Kind: "tool_result", ToolID: "toolu_2", Text: "ok"}}},
 		{"unknown block type keeps its raw JSON",
 			tline(t, "assistant", blocks(serverTool), nil),
 			[]Item{{ID: "u1:0", TS: ts, Role: "assistant", Kind: "unknown", Summary: "server_tool_use", Text: string(serverRaw)}}},
@@ -105,6 +139,43 @@ func TestParseCapsText(t *testing.T) {
 	it := got[0]
 	if !it.Cut || len(it.Text) > maxText || len(it.Text) < maxText-4 || !utf8.ValidString(it.Text) {
 		t.Fatalf("cut=%v len=%d valid=%v, want cut at most %d bytes on a rune boundary", it.Cut, len(it.Text), utf8.ValidString(it.Text), maxText)
+	}
+}
+
+func TestParseCapsPatch(t *testing.T) {
+	// Three hunks of 6 KiB lines: the third line of the second hunk passes
+	// maxText, so it and the whole third hunk go.
+	line := "+" + strings.Repeat("x", 3<<10-1)
+	hunk := map[string]any{"oldStart": 1, "newStart": 1, "lines": []string{line, line}}
+	got := Parse(tline(t, "user", blocks(map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}),
+		map[string]any{"toolUseResult": map[string]any{"filePath": "/w/a.go",
+			"structuredPatch": []any{hunk, map[string]any{"oldStart": 9, "newStart": 9, "lines": []string{line, line, line}}, hunk}}}))
+	if len(got) != 1 || len(got[0].Patch) != 1 {
+		t.Fatalf("got %d items, want 1 with one file", len(got))
+	}
+	it := got[0]
+	var lines, size int
+	for _, h := range it.Patch[0].Hunks {
+		for _, l := range h.Lines {
+			lines++
+			size += len(l)
+		}
+	}
+	if !it.Cut || len(it.Patch[0].Hunks) != 2 || lines != 5 || size > maxText {
+		t.Fatalf("cut=%v hunks=%d lines=%d bytes=%d, want cut, 2 hunks, 5 lines, at most %d bytes", it.Cut, len(it.Patch[0].Hunks), lines, size, maxText)
+	}
+}
+
+// TestPatchWire pins the JSON the app decodes: its names are the contract.
+func TestPatchWire(t *testing.T) {
+	b, err := json.Marshal(Item{Kind: "tool_result", MoreFiles: 1,
+		Patch: []Patch{{File: "/w/a.go", Hunks: []Hunk{{OldStart: 3, NewStart: 4, Lines: []string{"-x", "+y"}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"patch":[{"file":"/w/a.go","hunks":[{"old_start":3,"new_start":4,"lines":["-x","+y"]}]}],"more_files":1`
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("got %s\nwant it to contain %s", b, want)
 	}
 }
 

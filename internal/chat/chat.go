@@ -52,8 +52,27 @@ type Item struct {
 	Error bool `json:"error,omitempty"`
 	// Images counts images left out: they are never sent.
 	Images int `json:"images,omitempty"`
-	// Cut marks Text as capped at maxText.
+	// Cut marks Text, or Patch's lines, as capped at maxText.
 	Cut bool `json:"cut,omitempty"`
+	// Patch is a tool_result's file diffs, as Claude Code shows them in its
+	// terminal: Edit, Write and MultiEdit's structuredPatch, or the files a
+	// Bash command changed.
+	Patch []Patch `json:"patch,omitempty"`
+	// MoreFiles counts files a Bash command changed beyond those in Patch.
+	MoreFiles int `json:"more_files,omitempty"`
+}
+
+// Patch is one file's diff.
+type Patch struct {
+	File  string `json:"file"`
+	Hunks []Hunk `json:"hunks"`
+}
+
+// Hunk is one hunk of a Patch. Lines keep their leading " ", "-" or "+".
+type Hunk struct {
+	OldStart int      `json:"old_start"`
+	NewStart int      `json:"new_start"`
+	Lines    []string `json:"lines"`
 }
 
 // entry is the subset of a transcript line Parse reads.
@@ -69,6 +88,9 @@ type entry struct {
 		// Content is a string or an array of blocks.
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	// ToolUseResult is Claude Code's own record of a tool's result: an
+	// object, or a string when the tool failed.
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
 }
 
 type block struct {
@@ -121,6 +143,7 @@ func Parse(line []byte) []Item {
 	if json.Unmarshal(e.Message.Content, &raws) != nil {
 		return nil
 	}
+	var results []int // where the tool_results are in items
 	for i, raw := range raws {
 		var b block
 		if json.Unmarshal(raw, &b) != nil {
@@ -138,6 +161,7 @@ func Parse(line []byte) []Item {
 			add(i, Item{Kind: "tool_call", Tool: b.Name, ToolID: b.ID, Summary: toolSummary(b.Input), Text: string(b.Input)})
 		case "tool_result":
 			out, images := resultText(b.Content)
+			results = append(results, len(items))
 			add(i, Item{Kind: "tool_result", ToolID: b.ToolUseID, Text: out, Images: images, Error: b.IsError})
 		case "image":
 			add(i, Item{Kind: "note", Summary: "image", Images: 1})
@@ -146,7 +170,76 @@ func Parse(line []byte) []Item {
 			add(i, Item{Kind: "unknown", Summary: b.Type, Text: string(raw)})
 		}
 	}
+	// toolUseResult is the entry's, not a block's: with two results there is
+	// no telling whose diff it is, so neither gets it.
+	if len(results) == 1 {
+		it := &items[results[0]]
+		var cut bool
+		it.Patch, it.MoreFiles, cut = patches(e.ToolUseResult)
+		it.Cut = it.Cut || cut
+	}
 	return items
+}
+
+// diffFile and hunk are a file's diff as Claude Code writes it.
+type diffFile struct {
+	FilePath string `json:"filePath"`
+	Hunks    []hunk `json:"hunks"`
+}
+
+type hunk struct {
+	OldStart int      `json:"oldStart"`
+	NewStart int      `json:"newStart"`
+	Lines    []string `json:"lines"`
+}
+
+// patches reads the file diffs from a toolUseResult: Bash's bashEditDiff,
+// or Edit, Write and MultiEdit's structuredPatch. Their lines together are
+// capped at maxText bytes; the line that would pass it and everything after
+// are left out, and cut says so.
+func patches(raw json.RawMessage) (ps []Patch, more int, cut bool) {
+	var r struct {
+		FilePath        string `json:"filePath"`
+		StructuredPatch []hunk `json:"structuredPatch"`
+		BashEditDiff    struct {
+			Files     []diffFile `json:"files"`
+			MoreFiles int        `json:"moreFiles"`
+		} `json:"bashEditDiff"`
+	}
+	if json.Unmarshal(raw, &r) != nil { // a string: the tool failed
+		return nil, 0, false
+	}
+	files := r.BashEditDiff.Files
+	if len(r.StructuredPatch) > 0 {
+		files = append(files, diffFile{r.FilePath, r.StructuredPatch})
+	}
+	size := 0
+	for _, f := range files {
+		p := Patch{File: f.FilePath}
+		for _, h := range f.Hunks {
+			out := Hunk{OldStart: h.OldStart, NewStart: h.NewStart}
+			for _, l := range h.Lines {
+				if size += len(l); size > maxText {
+					cut = true
+					break
+				}
+				out.Lines = append(out.Lines, l)
+			}
+			if len(out.Lines) > 0 {
+				p.Hunks = append(p.Hunks, out)
+			}
+			if cut {
+				break
+			}
+		}
+		if len(p.Hunks) > 0 {
+			ps = append(ps, p)
+		}
+		if cut {
+			break
+		}
+	}
+	return ps, r.BashEditDiff.MoreFiles, cut
 }
 
 var leadingTag = regexp.MustCompile(`^<([A-Za-z][\w-]*)>`)

@@ -951,7 +951,19 @@ An item is one content block of one transcript entry (`internal/chat`,
 | `tool_id` | `tool_call`, `tool_result`: pairs a result with its call |
 | `error` | `tool_result` that failed |
 | `images` | how many images were left out: images are never sent |
-| `cut` | `text` was capped at 16 KiB |
+| `patch` | `tool_result`: the file diffs Claude Code shows in its terminal, below |
+| `more_files` | `tool_result` of a Bash command: how many more files it changed than `patch` lists |
+| `cut` | `text`, or `patch`'s lines, was capped at 16 KiB |
+
+`patch` is `[{"file": "/abs/path", "hunks": [{"old_start": 310,
+"new_start": 310, "lines": [" ctx", "-old", "+new"]}]}]`. Claude Code keeps
+it beside the result, in the entry's `toolUseResult`: Edit, Write and
+MultiEdit's `structuredPatch` (one file, `filePath`), or the `bashEditDiff`
+of a Bash command that changed files. Lines are verbatim, leading ` `, `-`
+or `+` included. Their bytes together are capped at 16 KiB like `text`:
+past the cap the remaining lines, hunks and files are left out and `cut` is
+set. `toolUseResult` belongs to the entry, not a block, so an entry with
+several results gives none of them a patch.
 
 All but the first four are omitted when empty. Meta and sidechain entries,
 empty thinking (most thinking blocks carry only a signature) and

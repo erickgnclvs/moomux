@@ -26,7 +26,7 @@ func TestCorpus(t *testing.T) {
 	since := time.Now().Add(-7 * 24 * time.Hour)
 	kinds := map[string]int{}
 	unknown := map[string]int{} // "version type" -> count
-	var files, lines, cut, longest, blanks int
+	var files, lines, cut, longest, blanks, patched, more int
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return err
@@ -51,6 +51,12 @@ func TestCorpus(t *testing.T) {
 					if it.Cut {
 						cut++
 					}
+					if len(it.Patch) > 0 {
+						patched++
+					}
+					if it.MoreFiles > 0 {
+						more++
+					}
 					if it.Kind == "unknown" {
 						var v struct{ Version string }
 						_ = json.Unmarshal(line, &v)
@@ -74,7 +80,7 @@ func TestCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("files=%d lines=%d longest_line=%d bytes items cut=%d blank=%d", files, lines, longest, cut, blanks)
+	t.Logf("files=%d lines=%d longest_line=%d bytes items cut=%d blank=%d patch=%d more_files=%d", files, lines, longest, cut, blanks, patched, more)
 	for _, k := range slices.Sorted(maps.Keys(kinds)) {
 		t.Logf("kind %-12s %d", k, kinds[k])
 	}
