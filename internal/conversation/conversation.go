@@ -117,13 +117,21 @@ func ClaudeSaved(cwd, id string) (bool, error) {
 // set only by Start fresh, is the fallback when no process record names cwd.
 // A live ID whose transcript is not written yet is not traded for an older
 // pinned one: that would show the wrong conversation.
-func ClaudeTranscript(cwd, pinnedID string) (string, error) {
+//
+// A plain project runs every session in one folder, so cwd alone can name
+// a neighbour's Claude. Claude records the tmux pane it runs in
+// ("<session>:@<window>.%<pane>"): a record naming tmuxSession is this
+// session's and wins; one naming another tmux session is never used; one
+// with no pane (an older Claude, or one outside tmux) counts only when no
+// record names tmuxSession.
+func ClaudeTranscript(cwd, tmuxSession, pinnedID string) (string, error) {
 	root, err := claudeDir()
 	if err != nil {
 		return "", err
 	}
 	paths := cwdPaths(cwd)
-	id, newest := pinnedID, int64(-1)
+	// rank: 1 names this tmux session, 0 names none; newest is within rank.
+	id, rank, newest := pinnedID, -1, int64(-1)
 	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*.json"))
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -134,13 +142,21 @@ func ClaudeTranscript(cwd, pinnedID string) (string, error) {
 			CWD       string `json:"cwd"`
 			SessionID string `json:"sessionId"`
 			UpdatedAt int64  `json:"updatedAt"`
+			Tmux      string `json:"tmux"`
 		}
 		// Half-written (Claude mid-save) or foreign files are skipped.
 		if json.Unmarshal(data, &live) != nil || live.SessionID == "" || !slices.Contains(paths, filepath.Clean(live.CWD)) {
 			continue
 		}
-		if live.UpdatedAt > newest {
-			id, newest = live.SessionID, live.UpdatedAt
+		r := 0
+		if live.Tmux != "" {
+			if name, _, _ := strings.Cut(live.Tmux, ":"); name != tmuxSession {
+				continue
+			}
+			r = 1
+		}
+		if r > rank || r == rank && live.UpdatedAt > newest {
+			id, rank, newest = live.SessionID, r, live.UpdatedAt
 		}
 	}
 	// The ID becomes a file name: one that is not a bare name names nothing.

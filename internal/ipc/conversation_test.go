@@ -33,7 +33,7 @@ func claudeWorktree(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(root, "sessions", "42.json"), `{"pid":42,"sessionId":"c1","cwd":"`+wt+`","updatedAt":1}`)
+	write(filepath.Join(root, "sessions", "42.json"), `{"pid":42,"sessionId":"c1","cwd":"`+wt+`","updatedAt":1,"tmux":"moomux-a:@1.%1"}`)
 	write(filepath.Join(root, "projects", prompt.EncodeCwd(wt), "c1.jsonl"),
 		`{"type":"assistant","uuid":"u1","timestamp":"t","message":{"content":[{"type":"text","text":"hi"}]}}`+"\n")
 	return wt
@@ -68,7 +68,7 @@ func readLine(t *testing.T, r *bufio.Reader, v any) {
 
 func TestConversationStreams(t *testing.T) {
 	wt := claudeWorktree(t)
-	c, _ := start(t, &fakeBackend{sessions: []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: wt}}}, &config.Config{}, nil)
+	c, _ := start(t, &fakeBackend{sessions: []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: wt, TmuxSession: "moomux-a"}}}, &config.Config{}, nil)
 	_, r := openConversation(t, c, "moomux:a")
 	var ok response
 	readLine(t, r, &ok)
@@ -119,7 +119,7 @@ func TestConversationNoTranscript(t *testing.T) {
 func TestConversationEndsOnHangup(t *testing.T) {
 	wt := claudeWorktree(t)
 	srv, cli := net.Pipe()
-	s := &Server{Backend: &fakeBackend{sessions: []session.Session{{ID: "moomux:a", WorktreePath: wt}}}}
+	s := &Server{Backend: &fakeBackend{sessions: []session.Session{{ID: "moomux:a", WorktreePath: wt, TmuxSession: "moomux-a"}}}}
 	done := make(chan struct{})
 	go func() { s.handle(srv); close(done) }()
 	_ = cli.SetDeadline(time.Now().Add(5 * time.Second))

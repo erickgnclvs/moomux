@@ -47,7 +47,9 @@ func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 	}()
 	opened := false
 	err := chat.Follow(ctx,
-		func() (string, error) { return conversation.ClaudeTranscript(sess.WorktreePath, pinned) },
+		func() (string, error) {
+			return conversation.ClaudeTranscript(sess.WorktreePath, sess.TmuxSession, pinned)
+		},
 		func(f chat.Frame) error {
 			// A client that stops reading must not hold this goroutine
 			// and its descriptor forever, as in stream.

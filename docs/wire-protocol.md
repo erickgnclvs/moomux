@@ -886,9 +886,12 @@ still the only way to type into it.
 
 Which transcript: Claude's own per-process record,
 `~/.claude/sessions/<pid>.json` (`CLAUDE_CONFIG_DIR` moves it), names the
-conversation each running Claude has open by `cwd` and `sessionId`. The
-newest one for the session's worktree wins, and the core asks again every
-2 s, so a `/clear` (which starts a new conversation) switches the stream.
+conversation each running Claude has open by `cwd` and `sessionId`, and the
+tmux pane it runs in (`tmux`). The newest record for the session's worktree
+wins, preferring one whose tmux session is this session's: a plain project
+runs every session in one folder, so a record naming another tmux session is
+never used. The core asks again every 2 s, so a `/clear` (which starts a new
+conversation) switches the stream.
 `Session.Conversation`'s pinned ID is the fallback — it is set only by Start
 fresh, so most sessions never have one. Neither found, or no transcript
 written yet, is the error above. Other agents answer `chat works with claude

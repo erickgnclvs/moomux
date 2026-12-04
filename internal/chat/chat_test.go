@@ -95,8 +95,9 @@ func TestParse(t *testing.T) {
 }
 
 func TestParseCapsText(t *testing.T) {
-	// Multi-byte runes, so a cut that lands mid-rune shows as invalid UTF-8.
-	long := strings.Repeat("é", 10<<10) // 20 KiB
+	// Two-byte runes after one ASCII byte: byte maxText falls mid-rune, so a
+	// cut that does not walk back shows as invalid UTF-8.
+	long := "a" + strings.Repeat("é", 10<<10) // 20 KiB
 	got := Parse(tline(t, "assistant", blocks(map[string]any{"type": "text", "text": long}), nil))
 	if len(got) != 1 {
 		t.Fatalf("items = %d, want 1", len(got))

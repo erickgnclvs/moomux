@@ -133,11 +133,22 @@ func claudeRoot(t *testing.T) string {
 // liveSession writes Claude's per-process file, ~/.claude/sessions/<pid>.json.
 func liveSession(t *testing.T, root, pid, cwd, id string, updatedAt int64) {
 	t.Helper()
+	liveSessionIn(t, root, pid, cwd, id, updatedAt, "")
+}
+
+// liveSessionIn is liveSession for a Claude running in tmux pane pane
+// ("<session>:@<window>.%<pane>", as Claude records it); "" leaves it out.
+func liveSessionIn(t *testing.T, root, pid, cwd, id string, updatedAt int64, pane string) {
+	t.Helper()
 	dir := filepath.Join(root, "sessions")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"pid":%s,"sessionId":%q,"cwd":%q,"status":"idle","updatedAt":%d}`, pid, id, cwd, updatedAt)
+	tmux := ""
+	if pane != "" {
+		tmux = fmt.Sprintf(`,"tmux":%q`, pane)
+	}
+	body := fmt.Sprintf(`{"pid":%s,"sessionId":%q,"cwd":%q,"status":"idle","updatedAt":%d%s}`, pid, id, cwd, updatedAt, tmux)
 	if err := os.WriteFile(filepath.Join(dir, pid+".json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +179,7 @@ func TestClaudeTranscriptPrefersLiveSession(t *testing.T) {
 	}
 	transcriptFile(t, root, other, "elsewhere")
 	want := transcriptFile(t, root, cwd, "new")
-	got, err := ClaudeTranscript(cwd, "pinned")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
 	if err != nil || got != want {
 		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
 	}
@@ -187,7 +198,7 @@ func TestClaudeTranscriptMatchesRealpath(t *testing.T) {
 	// Claude records the cwd it sees, with symlinks resolved.
 	liveSession(t, root, "1", real, "live", 1000)
 	want := transcriptFile(t, root, real, "live")
-	got, err := ClaudeTranscript(link, "")
+	got, err := ClaudeTranscript(link, "moomux-a", "")
 	if err != nil || got != want {
 		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
 	}
@@ -201,7 +212,7 @@ func TestClaudeTranscriptFallsBackToPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := transcriptFile(t, root, cwd, "pinned")
-	got, err := ClaudeTranscript(cwd, "pinned")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
 	if err != nil || got != want {
 		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
 	}
@@ -217,9 +228,45 @@ func TestClaudeTranscriptNone(t *testing.T) {
 	liveSession(t, root, "1", cwd, "unsaved", 1000)
 	transcriptFile(t, root, cwd, "older")
 	for _, pinned := range []string{"", "missing", "older"} {
-		_, err := ClaudeTranscript(cwd, pinned)
+		_, err := ClaudeTranscript(cwd, "moomux-a", pinned)
 		if err == nil || err.Error() != "no claude conversation found for this session" {
 			t.Fatalf("ClaudeTranscript(%q) err = %v, want the not-found error", pinned, err)
 		}
+	}
+}
+
+// A plain project runs every session in the same folder: each session's
+// chat is its own Claude, found by the tmux session Claude records, never
+// whichever Claude in that folder changed last.
+func TestClaudeTranscriptSharedFolderPicksOwnTmuxSession(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/plain"
+	liveSessionIn(t, root, "1", cwd, "mine", 1000, "moomux-a:@1.%1")
+	liveSessionIn(t, root, "2", cwd, "theirs", 2000, "moomux-b:@2.%2")
+	liveSession(t, root, "3", cwd, "untagged", 3000)
+	for _, id := range []string{"theirs", "untagged", "pinned"} {
+		transcriptFile(t, root, cwd, id)
+	}
+	want := transcriptFile(t, root, cwd, "mine")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+}
+
+// A parked session sharing a folder with a live one shows its own pinned
+// conversation, not the live neighbour's.
+func TestClaudeTranscriptSharedFolderSkipsOtherSessions(t *testing.T) {
+	root := claudeRoot(t)
+	cwd := "/work/plain"
+	liveSessionIn(t, root, "2", cwd, "theirs", 2000, "moomux-b:@2.%2")
+	transcriptFile(t, root, cwd, "theirs")
+	want := transcriptFile(t, root, cwd, "pinned")
+	got, err := ClaudeTranscript(cwd, "moomux-a", "pinned")
+	if err != nil || got != want {
+		t.Fatalf("ClaudeTranscript = %q, %v; want %q", got, err, want)
+	}
+	if _, err := ClaudeTranscript(cwd, "moomux-a", ""); err == nil {
+		t.Fatal("with nothing pinned, the neighbour's conversation was shown")
 	}
 }

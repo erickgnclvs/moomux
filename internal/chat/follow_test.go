@@ -64,7 +64,9 @@ func next(t *testing.T, frames <-chan Frame) Frame {
 	select {
 	case f := <-frames:
 		return f
-	case <-time.After(2 * time.Second):
+	// Generous: only a failure waits it out, and a 2 MiB line under -race,
+	// with the rest of the suite running beside it, has taken over 2 s.
+	case <-time.After(10 * time.Second):
 		t.Fatal("no frame")
 		return Frame{}
 	}
