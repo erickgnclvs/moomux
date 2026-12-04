@@ -96,27 +96,40 @@ func (a *App) SendPrompt(id, prompt string) error {
 	if err := a.Tmux.PasteText(s.TmuxSession, prompt); err != nil {
 		return err
 	}
-	// Enter is its own keypress after a gap (see PasteText). It can land
-	// while the paste still renders and be lost, so check the box emptied
-	// and press again if not. A box that went away means a menu opened.
-	for range enterConfirmRetries + 1 {
+	// Enter is its own keypress after a gap (see PasteText), and goes only
+	// into the box showing the text: a menu that opened since would take it
+	// as a pick of its focused option, such as a permission prompt's "1. Yes".
+	// The paste can take a moment to show, and an Enter that lands while it
+	// still renders is lost, so wait for the text and press again if it stays.
+	presses, waited := 0, 0
+	for {
 		time.Sleep(paneStablePoll)
+		cur, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
+		if err != nil {
+			return err
+		}
+		typed, ok := promptBox(cur)
+		switch {
+		case presses > 0 && (!ok || typed == ""):
+			return nil // sent; a menu may have opened after it
+		case !ok:
+			return errors.New("Claude opened a menu before the message was sent; answer it, then press Enter in the terminal")
+		case waited < enterConfirmPolls && (presses > 0 || typed == ""):
+			waited++
+			continue
+		case presses > enterConfirmRetries || typed == "":
+			return errors.New("the message is in the terminal's prompt but didn't send; press Enter there")
+		}
 		if err := a.Tmux.PressEnter(s.TmuxSession); err != nil {
 			return err
 		}
-		for range enterConfirmPolls {
-			time.Sleep(paneStablePoll)
-			cur, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
-			if typed, ok := promptBox(cur); err == nil && (!ok || typed == "") {
-				return nil
-			}
-		}
+		presses, waited = presses+1, 0
 	}
-	return errors.New("the message is in the terminal's prompt but didn't send; press Enter there")
 }
 
 // SendKeys presses keys in the session's Claude Code pane, to answer a
-// menu. Only the keys a menu takes are sent, at most eight.
+// menu. Only the keys a menu takes are sent, at most eight, and only while a
+// menu shows.
 func (a *App) SendKeys(id string, keys []string) error {
 	if len(keys) == 0 || len(keys) > 8 {
 		return errors.New("send one to eight keys")
@@ -129,6 +142,15 @@ func (a *App) SendKeys(id string, keys []string) error {
 	s, err := a.chatSession(id)
 	if err != nil {
 		return err
+	}
+	// Keys go to a menu only: with the input box showing, a digit would type
+	// into it and Escape would stop Claude's turn.
+	screen, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
+	if err != nil {
+		return err
+	}
+	if _, ok := promptBox(screen); ok {
+		return errors.New("no menu is open in the terminal")
 	}
 	return a.Tmux.SendKeys(s.TmuxSession, keys...)
 }

@@ -106,6 +106,7 @@ func TestSendPromptRefuses(t *testing.T) {
 
 func TestSendKeys(t *testing.T) {
 	a, tm, id := chatApp(t, "")
+	tm.out[captureStyled] = screenAsk
 	if err := a.SendKeys(id, []string{"2", "Tab", "Escape"}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +121,66 @@ func TestSendKeys(t *testing.T) {
 		}
 		if len(tm.calls) != n {
 			t.Fatalf("keys %q reached tmux", keys)
+		}
+	}
+}
+
+func enterIndex(calls [][]string) int {
+	for i, c := range calls {
+		if c[0] == "send-keys" && c[len(c)-1] == "Enter" {
+			return i
+		}
+	}
+	return -1
+}
+
+// A menu that opens after the paste must not get the Enter: it would pick
+// the menu's focused option, such as a permission prompt's "1. Yes".
+func TestSendPromptNeverPressesEnterIntoAMenu(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {screenIdle, screenPerm}}
+	err := a.SendPrompt(id, "fix the test")
+	if err == nil || !strings.Contains(err.Error(), "menu") {
+		t.Fatalf("err = %v, want it to mention the menu", err)
+	}
+	if enterIndex(tm.calls) >= 0 {
+		t.Fatalf("pressed Enter into the menu: %q", tm.calls)
+	}
+}
+
+// Enter waits until the pasted text shows in the box.
+func TestSendPromptWaitsForThePasteBeforeEnter(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	typed := strings.Replace(screenIdle, "❯ ", "❯ fix the test", 1)
+	tm.seq = map[string][]string{captureStyled: {screenIdle, screenIdle, typed, screenIdle}}
+	if err := a.SendPrompt(id, "fix the test"); err != nil {
+		t.Fatal(err)
+	}
+	at, captures := enterIndex(tm.calls), 0
+	for _, c := range tm.calls[:max(at, 0)] {
+		if strings.Join(c, " ") == captureStyled {
+			captures++
+		}
+	}
+	if at < 0 || captures != 3 {
+		t.Fatalf("Enter at call %d after %d captures, want after 3 (the third shows the text)", at, captures)
+	}
+}
+
+// Keys go to a menu only: with the input box showing, a digit would type
+// into it and Escape would stop Claude's turn.
+func TestSendKeysNeedsAMenuOnScreen(t *testing.T) {
+	for _, screen := range []string{screenIdle, screenTyped} {
+		a, tm, id := chatApp(t, "")
+		tm.out[captureStyled] = screen
+		err := a.SendKeys(id, []string{"Escape"})
+		if err == nil || !strings.Contains(err.Error(), "menu") {
+			t.Fatalf("err = %v, want it to mention the menu", err)
+		}
+		for _, c := range tm.calls {
+			if c[0] == "send-keys" {
+				t.Fatalf("pressed keys with no menu open: %q", c)
+			}
 		}
 	}
 }
