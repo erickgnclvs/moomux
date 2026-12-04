@@ -91,6 +91,14 @@ type entry struct {
 	// ToolUseResult is Claude Code's own record of a tool's result: an
 	// object, or a string when the tool failed.
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	// Attachment is what an "attachment" line carries. A queued_command
+	// one is a message the user typed while Claude worked, or a background
+	// task's notice: Claude Code files these here, not as user lines.
+	Attachment struct {
+		Type   string          `json:"type"`
+		IsMeta bool            `json:"isMeta"`
+		Prompt json.RawMessage `json:"prompt"`
+	} `json:"attachment"`
 }
 
 type block struct {
@@ -105,12 +113,19 @@ type block struct {
 	IsError   bool            `json:"is_error"`
 }
 
-// Parse turns one transcript line into its items. A line that is not a
-// user or assistant message, is meta or a sidechain, or does not decode
-// gives none: the caller skips it.
+// Parse turns one transcript line into its items. A queued_command
+// attachment reads as a user message. Any other line that is not a user or
+// assistant message, is meta or a sidechain, or does not decode gives none:
+// the caller skips it.
 func Parse(line []byte) []Item {
 	var e entry
-	if json.Unmarshal(line, &e) != nil || (e.Type != "user" && e.Type != "assistant") || e.IsMeta || e.IsSidechain {
+	if json.Unmarshal(line, &e) != nil {
+		return nil
+	}
+	if e.Type == "attachment" && e.Attachment.Type == "queued_command" && !e.Attachment.IsMeta {
+		e.Type, e.Message.Content = "user", e.Attachment.Prompt
+	}
+	if (e.Type != "user" && e.Type != "assistant") || e.IsMeta || e.IsSidechain {
 		return nil
 	}
 	var items []Item
