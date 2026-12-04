@@ -542,7 +542,8 @@ on the connected core. Omit `args` (or send `{}`).
   `on: true` hides the ID. These settings apply across all projects on that core.
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
-`KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below).
+`KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
+`SendPrompt`, `SendKeys` (see their section below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -976,6 +977,31 @@ never as HTML.
 its request; the core reads the connection only to notice it close, and then
 stops polling. As with `Watch`, each write has a deadline, so a client that
 stops reading is dropped rather than holding a goroutine forever.
+
+### `SendPrompt` and `SendKeys`: the chat answers into the same pane
+
+```jsonc
+{"method": "SendPrompt", "args": {"id": "moomux:a", "prompt": "fix the test"}}
+{"method": "SendKeys", "args": {"id": "moomux:a", "keys": ["2"]}}
+// both answer
+{"result": {"ok": true}}
+{"err": "Claude is showing a menu; answer it first"}
+```
+
+Both reach the Claude Code pane the terminal shows, so chat and terminal
+stay one session. Claude sessions only.
+
+`SendPrompt` types `prompt` into Claude Code's input box and submits it,
+pressing Enter again if the box hasn't emptied. It refuses when a menu is
+open, or when the box holds text typed in the terminal (a dim suggestion in
+an empty box doesn't count), rather than send that text along.
+
+`SendKeys` presses `keys` to answer a menu: a question, a permission prompt,
+a plan to approve. Each one is a tmux key name from `1`-`9`, `Enter`,
+`Escape`, `Tab`, `BTab`, `Up`, `Down`, `Space`; one to eight per call. In
+Claude Code a digit picks an option at once (in a multi-select question it
+toggles one) and Tab moves to the next question. A client reads the menu
+with `Capture` while the session's state is `needs-input`.
 
 ### What terminates a request
 

@@ -52,6 +52,13 @@ type Server struct {
 	// Optional; without it paths resolve against the worktree.
 	// tmux.Client.ActivePaneCwd satisfies this.
 	PaneCwd func(tmuxSession string) (string, error)
+	// SendPrompt types a message into a Claude session's input box and
+	// submits it; SendKeys presses keys there to answer a menu. They are
+	// the chat's composer and menu buttons. Optional; without them the
+	// methods answer that this server can't send.
+	// app.App.SendPrompt and app.App.SendKeys satisfy these.
+	SendPrompt func(id, prompt string) error
+	SendKeys   func(id string, keys []string) error
 	// Pair turns the tailnet listener on, if it isn't, and answers what a
 	// phone needs to reach it — Tailnet.Pair, with the config save that
 	// internal/app owns. Served on the unix socket only (see handle).
@@ -799,6 +806,22 @@ func (s *Server) dispatch(method string, a Args) (Result, error) {
 		return Result{Dirty: dirty, Unpushed: unpushed, OK: ok}, nil
 	case "Capture":
 		return Result{Screens: b.Capture(a.IDs)}, nil
+	case "SendPrompt":
+		if s.SendPrompt == nil {
+			return Result{}, errors.New("server cannot send to sessions")
+		}
+		if err := s.SendPrompt(a.ID, a.Prompt); err != nil {
+			return Result{}, err
+		}
+		return Result{OK: true}, nil
+	case "SendKeys":
+		if s.SendKeys == nil {
+			return Result{}, errors.New("server cannot send to sessions")
+		}
+		if err := s.SendKeys(a.ID, a.Keys); err != nil {
+			return Result{}, err
+		}
+		return Result{OK: true}, nil
 	case "ResizeAttach":
 		if err := s.resizeAttach(a.Attach, a.Cols, a.Rows); err != nil {
 			return Result{}, err

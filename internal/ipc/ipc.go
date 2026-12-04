@@ -73,16 +73,18 @@ type Args struct {
 	Name  string   `json:"name,omitempty"`
 	// NewName is RenameFolder's target name; Name carries its oldName, same
 	// as every other folder method's single Name/folder-name parameter.
-	NewName    string `json:"new_name,omitempty"`
-	Project    string `json:"project,omitempty"`
-	Agent      string `json:"agent,omitempty"`
-	Model      string `json:"model,omitempty"` // SetModelExcluded
-	Ticket     string `json:"ticket,omitempty"`
-	PR         string `json:"pr,omitempty"`
-	Prompt     string `json:"prompt,omitempty"`
-	Theme      string `json:"theme,omitempty"`
-	Appearance string `json:"appearance,omitempty"`
-	Delta      int    `json:"delta,omitempty"`
+	NewName string `json:"new_name,omitempty"`
+	Project string `json:"project,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	Model   string `json:"model,omitempty"` // SetModelExcluded
+	Ticket  string `json:"ticket,omitempty"`
+	PR      string `json:"pr,omitempty"`
+	Prompt  string `json:"prompt,omitempty"`
+	// Keys is SendKeys': tmux key names a Claude Code menu takes.
+	Keys       []string `json:"keys,omitempty"`
+	Theme      string   `json:"theme,omitempty"`
+	Appearance string   `json:"appearance,omitempty"`
+	Delta      int      `json:"delta,omitempty"`
 	// Cols and Rows are Attach's initial pty size, and ResizeAttach's new
 	// one. Zero means "the client didn't say", which reads as 80x24 — see
 	// winsize.

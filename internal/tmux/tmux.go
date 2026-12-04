@@ -559,6 +559,19 @@ func (c *Client) CapturePane(name string) (string, error) {
 	return c.runAgentPane(name, "capture-pane", "-p", "-t", agentTarget)
 }
 
+// CapturePaneStyled is CapturePane with the text's styles kept (-e), so a
+// caller can tell dim text, such as Claude Code's suggestion in an empty
+// input box, from text typed there.
+func (c *Client) CapturePaneStyled(name string) (string, error) {
+	return c.runAgentPane(name, "capture-pane", "-p", "-e", "-t", agentTarget)
+}
+
+// SendKeys presses keys, tmux key names, in session's agent pane.
+func (c *Client) SendKeys(session string, keys ...string) error {
+	_, err := c.runAgentPane(session, append([]string{"send-keys", "-t", agentTarget}, keys...)...)
+	return err
+}
+
 // RenameSession renames a live tmux session in place.
 func (c *Client) RenameSession(old, new string) error {
 	c.forgetAgentWindow(old)

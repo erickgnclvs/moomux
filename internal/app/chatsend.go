@@ -1,0 +1,134 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/erickgnclvs/moomux/internal/session"
+)
+
+// The chat sends into the same Claude Code pane the terminal shows: a
+// message goes into its input box, and a menu (a question, a permission
+// prompt, a plan to approve) is answered with the keys the terminal takes.
+
+var (
+	// dimText is how Claude Code draws the suggestion in an empty input box.
+	dimText = regexp.MustCompile(`\x1b\[2m.*?(\x1b\[(?:0|22)?m|$)`)
+	escape  = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+	// chatKeys are the keys a menu takes: a digit picks or toggles an
+	// option, Tab moves to the next question, Escape cancels.
+	chatKeys = regexp.MustCompile(`^([1-9]|Enter|Escape|Tab|BTab|Up|Down|Space)$`)
+)
+
+// promptBox reads Claude Code's input box from a capture taken with its
+// styles: the lines between the screen's last two rules. ok is false when
+// no input box shows, which is when a menu is open. typed is the text in
+// the box, without the dim suggestion an empty one can show.
+func promptBox(screen string) (typed string, ok bool) {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	var rules []int
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(escape.ReplaceAllString(l, "")), "─") {
+			rules = append(rules, i)
+		}
+	}
+	if len(rules) < 2 {
+		return "", false
+	}
+	box := lines[rules[len(rules)-2]+1 : rules[len(rules)-1]]
+	if len(box) == 0 || !strings.HasPrefix(strings.TrimSpace(escape.ReplaceAllString(box[0], "")), "❯") {
+		return "", false
+	}
+	var text []string
+	for i, l := range box {
+		l = strings.TrimSpace(escape.ReplaceAllString(dimText.ReplaceAllString(l, ""), ""))
+		if i == 0 {
+			l = strings.TrimSpace(strings.TrimPrefix(l, "❯"))
+		}
+		if l != "" {
+			text = append(text, l)
+		}
+	}
+	return strings.Join(text, "\n"), true
+}
+
+// chatSession is the live Claude session id names.
+func (a *App) chatSession(id string) (session.Session, error) {
+	s, ok := a.Store.Get(id)
+	if !ok {
+		return s, fmt.Errorf("no session %q", id)
+	}
+	if s.AgentName() != "claude" {
+		return s, errors.New("chat sends only to Claude sessions")
+	}
+	if live, err := a.Tmux.HasSession(s.TmuxSession); err != nil || !live || s.TmuxSession == "" {
+		return s, errors.New("the session isn't running; open it in the terminal")
+	}
+	return s, nil
+}
+
+// SendPrompt types prompt into the session's Claude Code input box and
+// submits it, as typing it in the terminal would. It refuses when a menu is
+// open or the box already holds text typed in the terminal, which it would
+// otherwise send along with prompt.
+func (a *App) SendPrompt(id, prompt string) error {
+	if strings.TrimSpace(prompt) == "" {
+		return errors.New("nothing to send")
+	}
+	s, err := a.chatSession(id)
+	if err != nil {
+		return err
+	}
+	screen, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
+	if err != nil {
+		return err
+	}
+	typed, ok := promptBox(screen)
+	if !ok {
+		return errors.New("Claude is showing a menu; answer it first")
+	}
+	if typed != "" {
+		return errors.New("the terminal's prompt has typed text; send or clear it there first")
+	}
+	if err := a.Tmux.PasteText(s.TmuxSession, prompt); err != nil {
+		return err
+	}
+	// Enter is its own keypress after a gap (see PasteText). It can land
+	// while the paste still renders and be lost, so check the box emptied
+	// and press again if not. A box that went away means a menu opened.
+	for range enterConfirmRetries + 1 {
+		time.Sleep(paneStablePoll)
+		if err := a.Tmux.PressEnter(s.TmuxSession); err != nil {
+			return err
+		}
+		for range enterConfirmPolls {
+			time.Sleep(paneStablePoll)
+			cur, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
+			if typed, ok := promptBox(cur); err == nil && (!ok || typed == "") {
+				return nil
+			}
+		}
+	}
+	return errors.New("the message is in the terminal's prompt but didn't send; press Enter there")
+}
+
+// SendKeys presses keys in the session's Claude Code pane, to answer a
+// menu. Only the keys a menu takes are sent, at most eight.
+func (a *App) SendKeys(id string, keys []string) error {
+	if len(keys) == 0 || len(keys) > 8 {
+		return errors.New("send one to eight keys")
+	}
+	for _, k := range keys {
+		if !chatKeys.MatchString(k) {
+			return fmt.Errorf("key %q isn't one a menu takes", k)
+		}
+	}
+	s, err := a.chatSession(id)
+	if err != nil {
+		return err
+	}
+	return a.Tmux.SendKeys(s.TmuxSession, keys...)
+}
