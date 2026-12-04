@@ -31,8 +31,14 @@ import (
 // resize can't ride this connection — it has no framing left — so the
 // success line carries a token instead, and ResizeAttach on a second
 // connection names it. The token lives exactly as long as this connection.
-func (s *Server) attach(c net.Conn, r io.Reader, a Args) {
-	name, err := s.attachTarget(a.ID)
+//
+// AttachExisting is the same with revive false: it attaches only to a session
+// whose tmux is already running and refuses a parked one, so a reconnect or an
+// automatic attach can never restart an agent somebody parked. It is a method
+// of its own, not an Attach flag, so an older core fails it as an unknown
+// method instead of ignoring the flag and reviving.
+func (s *Server) attach(c net.Conn, r io.Reader, a Args, revive bool) {
+	name, err := s.attachTarget(a.ID, revive)
 	if err == nil {
 		err = s.attachPTY(c, r, name, a.Cols, a.Rows)
 	}
@@ -44,15 +50,25 @@ func (s *Server) attach(c net.Conn, r io.Reader, a Args) {
 	}
 }
 
-// attachTarget revives the session and returns its tmux session name.
+// attachTarget returns the session's tmux session name, reviving it first
+// when revive is set.
 //
 // EnsureTmux first, and the name read only afterwards: a parked session is
 // exactly what a client most wants to attach to, and reviving one can
 // migrate its tmux name (see App.EnsureTmux), so a name read before the call
 // can be the old one.
-func (s *Server) attachTarget(id string) (string, error) {
-	if _, err := s.Backend.EnsureTmux(id); err != nil {
-		return "", err
+//
+// Without revive, liveness is Capture's: it answers only for a session whose
+// tmux is running. A session parked between this check and `tmux attach` is
+// still not revived, since `tmux attach` never creates a session; the
+// attach just ends.
+func (s *Server) attachTarget(id string, revive bool) (string, error) {
+	if revive {
+		if _, err := s.Backend.EnsureTmux(id); err != nil {
+			return "", err
+		}
+	} else if _, live := s.Backend.Capture([]string{id})[id]; !live {
+		return "", fmt.Errorf("session %q is not live", id)
 	}
 	for _, sess := range s.Backend.Sessions() {
 		if sess.ID == id {
@@ -180,12 +196,22 @@ func (a *Attachment) Close() error                { return a.conn.Close() }
 // of tui.Backend: after the handshake this connection isn't the protocol any
 // more, so there is nothing for the TUI-shaped interface to describe.
 func (c *Client) Attach(id string, cols, rows int) (*Attachment, error) {
+	return c.attach("Attach", id, cols, rows)
+}
+
+// AttachExisting is Attach for a session that is already live: it fails
+// rather than revive a parked one.
+func (c *Client) AttachExisting(id string, cols, rows int) (*Attachment, error) {
+	return c.attach("AttachExisting", id, cols, rows)
+}
+
+func (c *Client) attach(method, id string, cols, rows int) (*Attachment, error) {
 	conn, err := c.dial()
 	if err != nil {
 		return nil, err
 	}
 	if err := json.NewEncoder(conn).Encode(request{
-		Method: "Attach",
+		Method: method,
 		Args:   Args{ID: id, Cols: cols, Rows: rows},
 	}); err != nil {
 		conn.Close()

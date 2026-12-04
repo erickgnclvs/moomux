@@ -854,6 +854,19 @@ works and its tmux name is read *after* any migration), allocates a pty, runs
 detach** — there is nothing else to send, and tmux loses the client without
 losing the session.
 
+**`AttachExisting`** takes the same args and answers the same way, but never
+revives. A parked session (or an unknown one) gets an `{"err": ...}` line
+(`session "moomux:a" is not live`) instead. Clients send it whenever nobody
+explicitly asked to start the session: a reconnect after a dropped
+connection, a re-attach at a new size, an automatic attach on selection.
+Reviving there would restart an agent that someone parked, possibly from
+another device a minute earlier. The core checks liveness itself, because a
+client's snapshot can be stale. If the session is parked after the check, the
+attach ends instead of reviving it, because `tmux attach` never creates a
+session. It is a separate method rather than an `Attach` flag. An older core
+ignores unknown args and would revive, but it answers an unknown method with
+`unknown method "AttachExisting"`, so the client can tell the two apart.
+
 The attach is one more tmux client, not a replacement: the core runs `tmux
 attach` without `-d`, so a phone attaching leaves the Mac app's pane (and any
 desktop terminal) attached. Neither front end kicks the other; see "Every

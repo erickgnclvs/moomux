@@ -255,8 +255,8 @@ func (s *Server) handle(c net.Conn) {
 		s.stream(c, io.MultiReader(dec.Buffered(), r))
 		return
 	}
-	if req.Method == "Attach" {
-		s.attach(c, attachInput(dec, r), req.Args)
+	if req.Method == "Attach" || req.Method == "AttachExisting" {
+		s.attach(c, attachInput(dec, r), req.Args, req.Method == "Attach")
 		return
 	}
 	if req.Method == "Conversation" {
