@@ -88,7 +88,7 @@ func (a *App) SendPrompt(id, prompt string) error {
 	}
 	typed, ok := promptBox(screen)
 	if !ok {
-		return errors.New("Claude is showing a menu; answer it first")
+		return errors.New("a menu is open in the terminal; answer it first")
 	}
 	if typed != "" {
 		return errors.New("the terminal's prompt has typed text; send or clear it there first")
@@ -113,7 +113,7 @@ func (a *App) SendPrompt(id, prompt string) error {
 		case presses > 0 && (!ok || typed == ""):
 			return nil // sent; a menu may have opened after it
 		case !ok:
-			return errors.New("Claude opened a menu before the message was sent; answer it, then press Enter in the terminal")
+			return errors.New("a menu opened before the message was sent; answer it, then press Enter in the terminal")
 		case waited < enterConfirmPolls && (presses > 0 || typed == ""):
 			waited++
 			continue

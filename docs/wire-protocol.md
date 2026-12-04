@@ -985,7 +985,7 @@ stops reading is dropped rather than holding a goroutine forever.
 {"method": "SendKeys", "args": {"id": "moomux:a", "keys": ["2"]}}
 // both answer
 {"result": {"ok": true}}
-{"err": "Claude is showing a menu; answer it first"}
+{"err": "a menu is open in the terminal; answer it first"}
 ```
 
 Both reach the Claude Code pane the terminal shows, so chat and terminal
@@ -994,14 +994,19 @@ stay one session. Claude sessions only.
 `SendPrompt` types `prompt` into Claude Code's input box and submits it,
 pressing Enter again if the box hasn't emptied. It refuses when a menu is
 open, or when the box holds text typed in the terminal (a dim suggestion in
-an empty box doesn't count), rather than send that text along.
+an empty box doesn't count), rather than send that text along. Each Enter
+waits until the box shows the text; if a menu opens first, the send stops
+with an error and leaves the text in the box, since the menu would take
+Enter as a pick.
 
 `SendKeys` presses `keys` to answer a menu: a question, a permission prompt,
 a plan to approve. Each one is a tmux key name from `1`-`9`, `Enter`,
 `Escape`, `Tab`, `BTab`, `Up`, `Down`, `Space`; one to eight per call. In
 Claude Code a digit picks an option at once (in a multi-select question it
-toggles one) and Tab moves to the next question. A client reads the menu
-with `Capture` while the session's state is `needs-input`.
+toggles one) and Tab moves to the next question. It refuses while the
+input box shows, where a digit would type and Escape would stop Claude's
+turn. A client reads the menu with `Capture` while the session's state is
+`needs-input`, and again before it sends a key.
 
 ### What terminates a request
 
