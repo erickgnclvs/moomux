@@ -13,6 +13,8 @@ import (
 // state, not a delta.
 type StatusTickMsg struct{ Snap sessionview.Snapshot }
 
+type TmuxConfigCheckedMsg struct{ Incomplete bool }
+
 // ChangeSummaryMsg carries the delete dialog's fresh check for one session,
 // computed by fetchChangeSummaryCmd. Routine git status arrives on
 // StatusTickMsg instead. ID guards

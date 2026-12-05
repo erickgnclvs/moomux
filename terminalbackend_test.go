@@ -336,7 +336,7 @@ func TestTerminalBackendDeleteSessionClosesTabAroundTheDelete(t *testing.T) {
 // the session the user already has open somewhere. Diff touches neither: it
 // only reads the worktree.
 var wantBackendMethods = []string{
-	"AddPlainProject", "AddProject", "Capture", "ChangeSummary", "ConfigSnapshot",
+	"AddPlainProject", "AddProject", "Capture", "ChangeSummary", "CheckTmux", "ConfigSnapshot",
 	"CreateFolder", "CreateSession", "DeleteFolder", "DeleteSession",
 	"Diff", "EnsureTmux", "InitProjectAndAdd", "KillTmux", "MoveProject",
 	"OpenCodeModelCatalog", "OpenCodeOptions", "OpenSession", "ReadBaseFile", "RemoveProject", "RenameFolder", "RenameSession", "Review", "SelectWindow",

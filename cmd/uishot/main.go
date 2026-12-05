@@ -43,7 +43,8 @@ import (
 func keys(key string, n int) []string { return slices.Repeat([]string{key}, n) }
 
 var screens = map[string][]string{
-	"list": {},
+	"list":                {},
+	"tmux-config-warning": {},
 	// Same as "list" but with enough sessions to force scrolling in the
 	// narrow stacked layout — see TestNarrowStackedDetailGrowsBeforeListClips.
 	"long-list": {},
@@ -360,6 +361,7 @@ func (f *fakeBackend) PRStatus(id string) (prstatus.Info, bool) {
 }
 func (f *fakeBackend) KillTmux(id string) error                                { return nil }
 func (f *fakeBackend) Capture([]string) map[string]string                      { return nil }
+func (f *fakeBackend) CheckTmux() ([]string, error)                            { return nil, nil }
 func (f *fakeBackend) Review(string) (string, error)                           { return "", nil }
 func (f *fakeBackend) SelectWindow(string, int) error                          { return nil }
 func (f *fakeBackend) SetSessionStatusTitle(id string, st watcher.State) error { return nil }
@@ -898,6 +900,9 @@ func renderScreen(screenName string, width, height int, theme, appearance string
 		}}
 	}
 	m.Update(tui.StatusTickMsg{Snap: snap})
+	if screenName == "tmux-config-warning" {
+		m.Update(tui.TmuxConfigCheckedMsg{Incomplete: true})
+	}
 	for _, k := range keys {
 		msg := keyMsgFor(strings.ReplaceAll(k, "$HOME", home))
 		if screenName == "confirm-delete-checking" {

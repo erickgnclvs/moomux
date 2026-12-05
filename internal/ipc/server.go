@@ -748,6 +748,12 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		// internal/app, which this package can't import. This one is static
 		// data in config, which it already does.
 		return Result{Themes: config.Themes()}, nil
+	case "CheckTmux":
+		if b == nil {
+			return Result{}, errors.New("server cannot check tmux settings")
+		}
+		mismatches, err := b.CheckTmux()
+		return Result{TmuxMismatches: mismatches}, err
 	case "GhosttyConfig":
 		g := ghosttyConfig()
 		return Result{Ghostty: &g}, nil

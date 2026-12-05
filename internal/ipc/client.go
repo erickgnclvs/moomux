@@ -227,6 +227,11 @@ func (c *Client) Themes() ([]config.Theme, error) {
 	return r.Themes, nil
 }
 
+func (c *Client) CheckTmux() ([]string, error) {
+	r, err := c.call("CheckTmux", Args{})
+	return r.TmuxMismatches, err
+}
+
 // SaveFile uploads a file to the server's machine and returns the path it
 // was written to — how a remote front end puts a local file in a prompt.
 func (c *Client) SaveFile(name string, data []byte) (string, error) {

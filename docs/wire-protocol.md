@@ -148,7 +148,7 @@ is the most important thing to understand about the protocol.
 
 **Pull — one request, one response, connection closes.** Used for the things
 a person *does*: create a session, rename one, add a project, change the
-theme. 49 methods, dispatched by name.
+theme. Methods are dispatched by name.
 
 **Push — the `Watch` stream.** Used for the things that *are true right now*:
 what every session is doing, what its worktree looks like, what order to show
@@ -499,9 +499,16 @@ as plain folder" dialog.
 
 ### Methods
 
-**Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`,
+**Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`, `CheckTmux`,
 `SuggestedProject`, `WorktreeStatus`, `ChangeSummary`, `Capture`, `Diff`,
 `ReadBaseFile`, `Changes`.
+
+`CheckTmux` takes no arguments and checks the running tmux server on the core
+host. A successful response contains `result.tmux_mismatches`, a list of
+user-facing diagnostics, omitted when all recommendations are met. A server
+that can't be queried returns an error. Clients can call once in the background
+on startup and warn only when a successful response lists mismatches. An older
+core returns an unknown-method error.
 
 `AgentOptions` builds claude's and codex's `models` from agent-usage's
 `models.json`, with `"default"` first and no built-in fallback. Each model's

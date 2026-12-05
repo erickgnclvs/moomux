@@ -51,7 +51,28 @@ type fakeBackend struct {
 	agentOptions      []config.AgentOption
 	openCodeCatalog   config.OpenCodeModelCatalog
 	paneCwd           func(string) (string, error) // Server.PaneCwd
+	tmuxMismatches    []string
+	tmuxCheckErr      error
 	mu                sync.Mutex
+}
+
+func (f *fakeBackend) CheckTmux() ([]string, error) {
+	return f.tmuxMismatches, f.tmuxCheckErr
+}
+
+func TestCheckTmuxRoundTrip(t *testing.T) {
+	want := []string{"set-clipboard: external (expected on)", "base-index: 0 (expected 1)"}
+	client, _ := start(t, &fakeBackend{tmuxMismatches: want}, nil, nil)
+	got, err := client.CheckTmux()
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("CheckTmux() = %v, %v; want %v", got, err, want)
+	}
+
+	client, _ = start(t, &fakeBackend{tmuxCheckErr: errors.New("no server running")}, nil, nil)
+	got, err = client.CheckTmux()
+	if len(got) != 0 || err == nil || !strings.Contains(err.Error(), "no server running") {
+		t.Fatalf("CheckTmux() = %v, %v; want the tmux error", got, err)
+	}
 }
 
 // projectCollapsedCall records a SetProjectCollapsed dispatch — the method

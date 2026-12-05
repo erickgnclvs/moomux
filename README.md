@@ -166,7 +166,9 @@ set -g pane-base-index 1
 
 Reload it in any running tmux session without restarting: press `Ctrl-b` then `:`, type `source-file ~/.tmux.conf`, and hit enter. Or from a shell: `tmux source-file ~/.tmux.conf`.
 
-If moomux already added its block to your `~/.tmux.conf` before `set -g set-clipboard on` existed, it won't be re-offered (moomux only checks that the block is present, not that it's current) — add that line yourself and reload as above.
+Run `moomux check-tmux` on the host running your sessions to verify all eight recommended settings, including `set-clipboard` on older installs. The check reads the running server's global values, so it catches changes that haven't been reloaded and settings overridden by another config line. It exits nonzero if any recommendation isn't met or the server can't be queried. It doesn't start tmux or change your config.
+
+The terminal UI also checks in the background on startup and shows a footer warning if it finds a mismatch. If the UI is connected to `moomux serve`, it checks tmux on the host running the core.
 
 ## Clicking ticket/PR links
 

@@ -105,6 +105,7 @@ Usage:
                      tailnet_listen if it isn't. 'moomux pair -h'.
   moomux ui ...     Run the TUI against a 'moomux serve' on a specific
                      socket. Run 'moomux ui -h' for its flags.
+  moomux check-tmux Check the running tmux server's recommended settings.
   moomux --version  Print the version.
   moomux --help     Show this message.`)
 }
@@ -116,6 +117,13 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Printf("moomux %s (%s) built %s\n", version, commit, date)
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "check-tmux" {
+		if err := runCheckTmux(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "hook" {
@@ -210,6 +218,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "moomux:", err)
 		os.Exit(1)
 	}
+}
+
+func runCheckTmux(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: moomux check-tmux")
+	}
+	mismatches, err := tmuxconf.Check(tmux.ExecRunner())
+	if err != nil {
+		return err
+	}
+	if len(mismatches) == 0 {
+		fmt.Println("The running tmux server has all recommended global settings.")
+		return nil
+	}
+	fmt.Fprintln(os.Stderr, "Recommended tmux settings that need attention:")
+	for _, mismatch := range mismatches {
+		fmt.Fprintln(os.Stderr, "  "+mismatch)
+	}
+	return errors.New("see the README's Recommended tmux config section; reload your tmux config, then run 'moomux check-tmux' again")
 }
 
 // checkDeps verifies the external binaries moomux shells out to are on

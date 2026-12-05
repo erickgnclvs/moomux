@@ -87,8 +87,8 @@ func TestOpenCodePrefetchFeedsCurrentAndReopenedForm(t *testing.T) {
 	cfg := &config.Config{LastAgent: "opencode", Projects: map[string]config.Project{"demo": {Repo: "/demo"}}}
 	m := New(cfg, &fakeBackend{}, testAgentOptions, make(chan sessionview.Snapshot), func() {})
 	cmds := m.Init()().(tea.BatchMsg)
-	if len(cmds) != 3 {
-		t.Fatalf("Init scheduled %d commands, want status, flash ticker and OpenCode discovery", len(cmds))
+	if len(cmds) != 4 {
+		t.Fatalf("Init scheduled %d commands, want status, flash ticker, OpenCode discovery and tmux config check", len(cmds))
 	}
 	if cmd := m.openNewSessionForm(); cmd != nil {
 		t.Fatal("opening the form should share the in-flight startup discovery")

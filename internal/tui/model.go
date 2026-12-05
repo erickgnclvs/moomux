@@ -31,6 +31,9 @@ import (
 // Backend is everything the TUI calls into. main wires the real impl;
 // tests can supply fakes.
 type Backend interface {
+	// CheckTmux reports recommended global settings that the core's running
+	// tmux server doesn't satisfy. An error means the check couldn't run.
+	CheckTmux() ([]string, error)
 	// CreateSession runs the whole new-session transaction — worktree, tmux
 	// pane, PR tag, composed first prompt, and typing that prompt into the
 	// agent — returning the session plus a hint for anything that degraded
@@ -775,6 +778,7 @@ type Model struct {
 	pending             pendingProject
 	flash               string
 	flashKind           string // "info" or "error"
+	tmuxConfigWarning   bool
 	flashTime           time.Time
 	busy                bool // true while a background op (e.g. a settings save) is in flight; suppresses flash expiry
 	// creating holds the first prompt of each session create still in
@@ -1515,7 +1519,14 @@ func (m *Model) refreshSessions() {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(listenStatus(m.statusCh), tickFlash(), m.prefetchOpenCodeOptions())
+	return tea.Batch(listenStatus(m.statusCh), tickFlash(), m.prefetchOpenCodeOptions(), m.checkTmux)
+}
+
+func (m *Model) checkTmux() tea.Msg {
+	mismatches, err := m.backend.CheckTmux()
+	// No running server (or an older core without the method) is not a
+	// config mismatch and should not interrupt startup.
+	return TmuxConfigCheckedMsg{Incomplete: err == nil && len(mismatches) > 0}
 }
 
 // recheckUpdateCmd is the explicit u press, on top of the core's own hourly

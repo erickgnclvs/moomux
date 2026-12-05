@@ -33,6 +33,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/sessionview"
 	"github.com/erickgnclvs/moomux/internal/tmux"
+	"github.com/erickgnclvs/moomux/internal/tmuxconf"
 	"github.com/erickgnclvs/moomux/internal/usage"
 	"github.com/erickgnclvs/moomux/internal/userscript"
 	"github.com/erickgnclvs/moomux/internal/watcher"
@@ -87,6 +88,11 @@ type App struct {
 	// ponytail: one lock for every repo; key it by repo if creates in
 	// different projects queue behind each other noticeably.
 	worktreeMu sync.Mutex
+}
+
+// CheckTmux reads the recommended settings on the server this core uses.
+func (a *App) CheckTmux() ([]string, error) {
+	return tmuxconf.Check(a.Tmux.Runner)
 }
 
 // project returns a copy of the named project's config. config.Project is

@@ -42,7 +42,9 @@ var testAgentOptions = []config.AgentOption{
 }
 
 type fakeBackend struct {
-	sessions []session.Session
+	sessions       []session.Session
+	tmuxMismatches []string
+	tmuxCheckErr   error
 
 	// Call counters for the CPU-cost tests in cpu_test.go. Atomic because
 	// TmuxStates is reached from a tea.Cmd goroutine.
@@ -169,6 +171,10 @@ type fakeBackend struct {
 	// Update() must seed this from whatever *config.Config they passed to
 	// New(), e.g. `be.cfg = *cfg`.
 	cfg config.Config
+}
+
+func (f *fakeBackend) CheckTmux() ([]string, error) {
+	return f.tmuxMismatches, f.tmuxCheckErr
 }
 
 type setThemeCall struct{ theme, appearance string }

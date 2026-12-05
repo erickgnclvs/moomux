@@ -676,7 +676,12 @@ func (m *Model) renderFooter() string {
 	}
 	hintRow := m.hintRowWithVersion(hint, inner)
 
-	messageRow := lipgloss.NewStyle().Width(inner).Render(m.flashLine(inner))
+	message := m.flashLine(inner)
+	if message == "" && m.tmuxConfigWarning {
+		message = errorFlashStyle.Width(inner).MaxHeight(2).
+			Render("Tmux setup incomplete.\nRun moomux check-tmux on the host.")
+	}
+	messageRow := lipgloss.NewStyle().Width(inner).Render(message)
 
 	rows := lipgloss.JoinVertical(lipgloss.Left, messageRow, hintRow)
 	return footerStyle.Width(m.width).Render(rows)
