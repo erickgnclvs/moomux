@@ -85,8 +85,11 @@ signature stays the same.
 
 The manual `macos-cli-icon.yml` workflow builds an Apple Silicon `.app` around
 the Go CLI and signs it with the existing CLI release certificate. The icon
-comes from `moomux-tauri/src-tauri/icons/icon.icns`. This workflow doesn't
-publish a release or change Homebrew.
+comes from `moomux-tauri/src-tauri/icons/icon.icns`. The release workflow uses
+the same packaging script for both macOS architectures. Homebrew links
+`moomux` to the executable inside the bundle. The macOS tarballs also retain
+the standalone `moomux` for direct downloads. Running the manual workflow
+doesn't publish a release or change Homebrew.
 
 On the test Mac, generate a throwaway `age` identity. Pass only its public
 recipient to GitHub; this keeps the contents of the Actions artifact private
@@ -112,10 +115,10 @@ ln -s 'Moomux CLI.app/Contents/MacOS/moomux' moomux
 ./moomux --version
 ```
 
-The workflow checks the bundle against the installed CLI's release signing
-requirement. Before switching Homebrew to the bundle, use the temporary
-symlink on the test Mac to re-run an operation that previously used an existing
-CLI permission grant. Verify that macOS doesn't ask for it again. Also check
-the icon on a fresh **Privacy & Security → App Management** entry attributed
-to the bundled CLI, using a disposable app as the update target. Finder's
-icon and a passing signature check don't verify either of those behaviors.
+The workflow checks the bundle against the standalone CLI's release signing
+requirement. Use the temporary symlink on the test Mac to re-run an operation
+that previously used an existing CLI permission grant and check whether macOS
+asks again. Also check the icon on a fresh **Privacy & Security → App
+Management** entry attributed to the bundled CLI, using a disposable app as
+the update target. Finder's icon and a passing signature check don't verify
+either of those behaviors.
