@@ -664,7 +664,7 @@ func lsTree(dir, commit string, paths ...string) (map[string]treeEntry, error) {
 // finds its shared half relative to the index file. A repo with no index
 // yet gets a path with nothing at it, which git reads as an empty index.
 func scratchIndex(dir string) (string, error) {
-	real, _, err := gitStdout(dir, nil, 0, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	real, _, err := gitStdout(dir, nil, 0, "--no-pager", "--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
 		return "", err
 	}
@@ -705,6 +705,8 @@ func scratchIndex(dir string) (string, error) {
 	return f.Name(), nil
 }
 
+const diffFileMarker = "\ndiff --git "
+
 // cutAtFile is patch's longest prefix of whole files within limit bytes. A
 // "diff --git " at the start of a line is always a header: hunk lines start
 // with a space, a + or a -.
@@ -712,7 +714,10 @@ func cutAtFile(patch string, limit int) string {
 	if len(patch) <= limit {
 		return patch
 	}
-	if i := strings.LastIndex(patch[:limit], "\ndiff --git "); i >= 0 {
+	// Use any lookahead the caller supplied: the next header can start
+	// within the budget and extend past it.
+	end := min(len(patch), limit+len(diffFileMarker)-1)
+	if i := strings.LastIndex(patch[:end], diffFileMarker); i >= 0 {
 		return patch[:i+1]
 	}
 	return ""
@@ -732,13 +737,33 @@ func gitStdout(dir string, env []string, max int, args ...string) (out string, o
 // bytes up front, so a caller that knows the output's size (ReadAt, from
 // ls-tree) passes size+1 and the output is read into one allocation.
 func gitOut(dir string, env []string, max int, args ...string) (out []byte, over bool, err error) {
+	return gitOutInput(dir, env, nil, func(stdout io.Reader) ([]byte, bool, error) {
+		return readGitOutput(stdout, max)
+	}, args...)
+}
+
+func readGitOutput(stdout io.Reader, max int) ([]byte, bool, error) {
+	var buf bytes.Buffer
+	if max > 0 {
+		stdout = io.LimitReader(stdout, int64(max))
+		// MinRead more, or ReadFrom grows the buffer for its last read.
+		buf.Grow(max + bytes.MinRead)
+	}
+	_, err := buf.ReadFrom(stdout)
+	return buf.Bytes(), max > 0 && buf.Len() == max, err
+}
+
+// gitOutInput reads Git's stdout with the caller's output policy. A reader
+// that reaches its own limit reports over so we can stop Git immediately.
+func gitOutInput(dir string, env []string, input io.Reader, read func(io.Reader) ([]byte, bool, error), args ...string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Stdin = input
 	cmd.Env = append(append(os.Environ(), env...), noPrompt)
 	cmd.WaitDelay = 2 * time.Second // see execRunner
-	var stderr strings.Builder
+	var stderr gitStderr
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -747,16 +772,12 @@ func gitOut(dir string, env []string, max int, args ...string) (out []byte, over
 	if err := cmd.Start(); err != nil {
 		return nil, false, err
 	}
-	var r io.Reader = stdout
-	var buf bytes.Buffer
-	if max > 0 {
-		r = io.LimitReader(stdout, int64(max))
-		// MinRead more, or ReadFrom grows the buffer for its last read.
-		buf.Grow(max + bytes.MinRead)
-	}
-	_, readErr := buf.ReadFrom(r)
-	data := buf.Bytes()
-	if over = max > 0 && len(data) >= max; over {
+	// A clean filter can inherit stdout and keep the pipe open after Git
+	// is killed. Close our read end on timeout so we can reach Wait.
+	stop := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stop()
+	data, over, readErr := read(stdout)
+	if over {
 		cancel() // killed on purpose; its exit status means nothing now
 		_ = cmd.Wait()
 		return data, true, nil
@@ -772,6 +793,7 @@ func gitOut(dir string, env []string, max int, args ...string) (out []byte, over
 		}
 		return data, false, &gitError{
 			msg:    fmt.Sprintf("git %v in %s: %v (%s)", args, dir, err, msg),
+			stderr: msg,
 			reason: reason,
 			err:    err,
 		}
@@ -779,13 +801,21 @@ func gitOut(dir string, env []string, max int, args ...string) (out []byte, over
 	return data, false, readErr
 }
 
+type gitStderr struct{ strings.Builder }
+
+func (s *gitStderr) Write(p []byte) (int, error) {
+	const limit = 64 << 10
+	_, _ = s.Builder.Write(p[:min(len(p), limit-s.Len())])
+	return len(p), nil
+}
+
 // gitError is a failed git run. Error is the whole story — argv, dir,
 // stderr — for a log. reason is git's own last line of complaint, or that
 // it timed out, without the paths and flags: fit to show someone who never
 // typed the command.
 type gitError struct {
-	msg, reason string
-	err         error
+	msg, reason, stderr string
+	err                 error
 }
 
 func (e *gitError) Error() string { return e.msg }

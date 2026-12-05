@@ -477,9 +477,9 @@ anything.
 {"err": "not a git repository: /tmp/nope", "code": "not_git_repo"}
 ```
 
-`Args` and `Result` are unions — each method fills the subset it needs. One
-union each beats 49 pairs of structs at this size; split them if the surface
-doubles, or if two methods ever want the same field to mean different things.
+Most pull methods use shared `Args` and `Result` structs. `Changes` has its
+own result types: its `commits` is a list, while `ChangeSummary`'s is a count.
+Both travel directly under `result`.
 
 One quirk to know before writing a decoder: **`args.req` is the only part of
 the wire that isn't snake_case.** `session.CreateRequest` carries no `json`
@@ -497,7 +497,7 @@ as plain folder" dialog.
 
 **Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`,
 `SuggestedProject`, `WorktreeStatus`, `ChangeSummary`, `Capture`, `Diff`,
-`ReadBaseFile`.
+`ReadBaseFile`, `Changes`.
 
 `AgentOptions` builds claude's and codex's `models` from agent-usage's
 `models.json`, with `"default"` first and no built-in fallback. Each model's
@@ -806,6 +806,18 @@ All six result fields are `omitempty`, like the rest of `Result`: an absent
 `ok` or `truncated` is `false`, an absent `patch`, `base` or `commit` is empty
 — a clean worktree answers `{"ok": true, "base": "origin/main", "commit": "…"}`
 with no `patch` at all.
+
+### `Changes`: the session's Git changes
+
+The core looks up the session's worktree by ID, including for parked sessions.
+Clients can request a working patch, a page of unpushed commits or history, a
+single commit with its message, or unchanged context for either side of a patch.
+Keep the first page's head and unpushed comparison when requesting later pages.
+An older core's unknown-method error lets the client fall back to `Diff`;
+an error reading a known session's changes is an ordinary action error.
+
+See the [core plan and shared contract](changes-plan.md) for the request and
+reply definitions.
 
 ### `ReadBaseFile`: the before side of a `Diff`
 

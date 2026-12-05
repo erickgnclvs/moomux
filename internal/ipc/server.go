@@ -23,6 +23,7 @@ import (
 
 	"github.com/erickgnclvs/moomux/internal/config"
 	"github.com/erickgnclvs/moomux/internal/filecap"
+	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/sessionview"
 	"github.com/erickgnclvs/moomux/internal/tui"
@@ -298,7 +299,7 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 	res, err := s.dispatch(req.Method, req.Args)
-	out := response{Result: res}
+	out := responseOf[any]{Result: res}
 	if err != nil {
 		out.Err = err.Error()
 		out.Code = codeFor(err)
@@ -717,7 +718,7 @@ func (s *Server) fileScope(id string) (bases, roots []string, err error) {
 		[]string{sess.WorktreePath, filepath.Join(os.TempDir(), "moomux-images"), "/tmp"}, nil
 }
 
-func (s *Server) dispatch(method string, a Args) (Result, error) {
+func (s *Server) dispatch(method string, a Args) (any, error) {
 	b := s.Backend
 	switch method {
 	case "Config":
@@ -841,6 +842,27 @@ func (s *Server) dispatch(method string, a Args) (Result, error) {
 	case "ChangeSummary":
 		files, commits, ok := b.ChangeSummary(a.ID)
 		return Result{Files: files, Commits: commits, OK: ok}, nil
+	case "Changes":
+		var q *gitwt.ChangeRequest
+		if len(a.Request) != 0 {
+			if err := json.Unmarshal(a.Request, &q); err != nil {
+				return nil, fmt.Errorf("invalid changes request: %w", err)
+			}
+		}
+		if q == nil {
+			return nil, errors.New("missing changes request")
+		}
+		sessions := b.Sessions()
+		i := slices.IndexFunc(sessions, func(sess session.Session) bool { return sess.ID == a.ID })
+		if i < 0 || sessions[i].WorktreePath == "" {
+			//lint:ignore ST1005 user-facing sentence, matches the desktop Changes error verbatim
+			return nil, errors.New("The selected session has no local worktree.")
+		}
+		result, err := gitwt.Changes(sessions[i].WorktreePath, *q)
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 
 	case "SetSessionTags":
 		return sessionResult(b.SetSessionTags(a.ID, a.Ticket, a.PR))

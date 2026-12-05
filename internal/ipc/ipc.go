@@ -13,6 +13,7 @@
 package ipc
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/erickgnclvs/moomux/internal/config"
@@ -30,8 +31,10 @@ type request struct {
 	Args   Args   `json:"args,omitempty"`
 }
 
-type response struct {
-	Result Result `json:"result,omitempty"`
+type response = responseOf[Result]
+
+type responseOf[T any] struct {
+	Result T      `json:"result,omitempty"`
 	Err    string `json:"err,omitempty"`
 	// Code names a sentinel error the caller branches on, since errors.Is
 	// can't survive a string round trip. Only sentinels the TUI actually
@@ -99,6 +102,9 @@ type Args struct {
 	// flat ones, because creating a session is a transaction the core runs
 	// end to end — see session.CreateRequest.
 	Req *session.CreateRequest `json:"req,omitempty"`
+	// Request is Changes' tagged request. Decode it in dispatch so a bad
+	// request field gets an error reply rather than a closed connection.
+	Request json.RawMessage `json:"request,omitempty"`
 	// Dangerous is SetSessionAgent's, always an explicit choice — the
 	// tri-state "use the project's default" lives on Req.Dangerous instead.
 	// Kept a pointer so a nil (which SetSessionAgent never sends) reads as
@@ -115,7 +121,8 @@ type Args struct {
 	Path string `json:"path,omitempty"`
 }
 
-// Result is the matching union of every return shape. Same trade as Args.
+// Result is the shared return shape for the Backend methods. Changes has
+// its own results: for example, its commits field is a list, not a count.
 type Result struct {
 	Session  *session.Session        `json:"session,omitempty"`
 	Sessions []session.Session       `json:"sessions,omitempty"`
