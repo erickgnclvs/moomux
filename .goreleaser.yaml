@@ -26,9 +26,26 @@ builds:
           env:
             - SIGN_P12={{ envOrDefault "SIGN_P12" "" }}
             - SIGN_PASS={{ envOrDefault "SIGN_PASS" "" }}
+        - cmd: sh -c 'if [ "{{ .Os }}" = darwin ]; then bash scripts/package_macos_cli.sh "{{ .Path }}" "{{ dir .Path }}/Moomux CLI.app" "{{ .IsSnapshot }}"; fi'
 archives:
-  - formats: [tar.gz]
+  - id: linux
+    formats: [tar.gz]
+    format_overrides:
+      - goos: darwin
+        formats: [none]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+  - id: darwin
+    formats: [tar.gz]
+    format_overrides:
+      - goos: linux
+        formats: [none]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      # Keep the standalone binary for direct-download callers.
+      - src: '{{ dir .ArtifactPath }}/Moomux CLI.app'
+        dst: Moomux CLI.app
 nfpms:
   - package_name: moomux
     maintainer: Moomux maintainers <109112635+erickgnclvs@users.noreply.github.com>
@@ -79,8 +96,18 @@ brews:
       - name: afitzgerald/agent-usage/agent-usage
     test: |
       system "#{bin}/moomux", "--version"
+      if OS.mac?
+        bundle = libexec/"Moomux CLI.app"
+        assert_equal (bundle/"Contents/MacOS/moomux").realpath, (bin/"moomux").realpath
+        system "/usr/bin/codesign", "--verify", "--strict", bundle
+      end
     install: |
-      bin.install "moomux"
+      if OS.mac?
+        libexec.install "Moomux CLI.app"
+        bin.install_symlink libexec/"Moomux CLI.app/Contents/MacOS/moomux"
+      else
+        bin.install "moomux"
+      end
     service: |
       run [opt_bin/"moomux", "serve"]
       keep_alive true

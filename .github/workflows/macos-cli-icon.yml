@@ -39,11 +39,7 @@ jobs:
         run: |
           APP="$RUNNER_TEMP/Moomux CLI.app"
           printf 'APP=%s\n' "$APP" >> "$GITHUB_ENV"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp packaging/macos-cli/Info.plist "$APP/Contents/"
-          cp packaging/macos-cli/icon.icns "$APP/Contents/Resources/"
-          plutil -lint "$APP/Contents/Info.plist"
-          go build -trimpath -ldflags '-s -w -X main.version=dev-cli-icon' -o "$APP/Contents/MacOS/moomux" .
+          go build -trimpath -ldflags '-s -w -X main.version=dev-cli-icon' -o "$RUNNER_TEMP/moomux" .
 
       - name: Prepare the signing and encryption tools
         env:
@@ -72,8 +68,10 @@ jobs:
           trap 'rm -f "$signing_dir/sign.p12" "$signing_dir/sign.pass"; rmdir "$signing_dir"' EXIT
           printf '%s' "$P12" | base64 -D > "$signing_dir/sign.p12"
           printf '%s' "$P12_PASSWORD" > "$signing_dir/sign.pass"
-          "$RUNNER_TEMP/apple-codesign-0.29.0-aarch64-apple-darwin/rcodesign" sign \
-            --p12-file "$signing_dir/sign.p12" --p12-password-file "$signing_dir/sign.pass" "$APP"
+          export PATH="$RUNNER_TEMP/apple-codesign-0.29.0-aarch64-apple-darwin:$PATH"
+          SIGN_P12="$signing_dir/sign.p12" SIGN_PASS="$signing_dir/sign.pass" \
+            bash scripts/package_macos_cli.sh "$RUNNER_TEMP/moomux" "$APP" false
+          plutil -lint "$APP/Contents/Info.plist"
 
       - name: Verify the production CLI requirement and command-line entry point
         env:
