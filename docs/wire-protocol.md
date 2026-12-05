@@ -93,11 +93,15 @@ handler. Two listeners, one `Server`; `Serve` has always taken a
   same address and behind the same whois check — one shared result cache,
   so a phone using both ports costs one `tailscale whois`. `moomux serve`
   turns it on with `Tailnet.ProxyPort`; zero is no proxy, which is what the
-  tests' loopback listeners get. It is an HTTP `CONNECT` proxy and nothing else —
-  WebKit's proxy configuration tunnels plain `http` through `CONNECT` too.
-  The iPhone app points its browser at it, so every name is resolved and
-  dialled on this machine: dev servers bound to `127.0.0.1`, and hosts only
-  this machine's `/etc/hosts` knows. Trust: it reaches whatever this
+  tests' loopback listeners get. WebKit tunnels both HTTP and HTTPS with
+  `CONNECT`. Android WebView tunnels HTTPS with `CONNECT` and sends
+  absolute-form `http` requests for plain HTTP. The proxy forwards those
+  requests in origin form, strips hop-by-hop and `Proxy-*` headers in both
+  directions, and streams the response without caching. Absolute-form
+  `https` and origin-form requests to the proxy are refused with `405`.
+  Both modes resolve and dial on this machine: dev servers bound to
+  `127.0.0.1`, and hosts only this machine's `/etc/hosts` knows.
+  Trust: the proxy reaches whatever this
   machine can, including loopback-only services, for the same one user the
   IPC port already admits — and that port runs `CreateSession`, so the
   proxy grants nothing new. Failing to bind (the port taken) is logged,
@@ -107,8 +111,8 @@ handler. Two listeners, one `Server`; `Serve` has always taken a
   run as that user too. Checked on the address actually dialled, after
   resolution, so a name can't answer one way for the check and another for
   the connection:
-  - *DNS rebinding.* A browser never resolves through a `CONNECT` proxy, so
-    it can't pin an answer, and a page could flip its own name to
+  - *DNS rebinding.* The proxy resolves the name, so the browser can't
+    pin an answer, and a page could flip its own name to
     `127.0.0.1` between two requests and read local services as its own
     origin. So a name may resolve to a loopback, private, link-local or
     tailnet (`100.64.0.0/10`) address only if nobody can register it: IP
@@ -123,9 +127,9 @@ handler. Two listeners, one `Server`; `Serve` has always taken a
   - *moomux itself.* A dial from the proxy arrives from this machine's own
     tailnet address, which whois admits, so the proxy's own port and
     `TailnetPort` on that address are refused.
-  - *Descriptor exhaustion.* Tunnels share the core's process, so at most
-    256 are open (`503` past that), and one idle both ways for 10 minutes
-    is closed.
+  - *Descriptor exhaustion.* CONNECT tunnels and HTTP forwards share
+    a limit of 256 active connections (`503` past that). A tunnel or
+    forward idle in both directions for 10 minutes is closed.
 - **Never point `tailscale serve` or Funnel at either port.** Connections
   it forwards arrive from this machine's own address, which whois admits,
   so that would open `CreateSession`, and the proxy, to whoever reaches
