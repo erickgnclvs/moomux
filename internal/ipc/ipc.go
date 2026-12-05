@@ -131,6 +131,8 @@ type Result struct {
 	Models   []string                `json:"models,omitempty"`
 	Agents   []config.AgentOption    `json:"agents,omitempty"`
 	Themes   []config.Theme          `json:"themes,omitempty"`
+	// TmuxMismatches is CheckTmux's list of user-facing setting diagnostics.
+	TmuxMismatches []string `json:"tmux_mismatches,omitempty"`
 	// OpenCodeCatalog is the project-free model list for visibility settings.
 	OpenCodeCatalog *config.OpenCodeModelCatalog `json:"opencode_catalog,omitempty"`
 	// Ghostty is GhosttyConfig's answer, always present for that method —

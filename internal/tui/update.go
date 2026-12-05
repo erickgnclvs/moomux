@@ -25,6 +25,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// One backend read per pass — see allSessions.
 	m.invalidateSessions()
 	switch msg := msg.(type) {
+	case TmuxConfigCheckedMsg:
+		m.tmuxConfigWarning = msg.Incomplete
+		return m, nil
 	case promptClipboardMsg:
 		return m, m.applyPromptClipboard(msg)
 	case modelFilterCatalogMsg:
