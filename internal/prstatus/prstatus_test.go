@@ -1,7 +1,9 @@
 package prstatus
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -40,11 +42,37 @@ func TestFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Info{State: "OPEN", Mergeable: "CONFLICTING", CI: "NONE"}
-	if pr.Info != want {
+	if !reflect.DeepEqual(pr.Info, want) {
 		t.Fatalf("Fetch() = %+v, want %+v", pr.Info, want)
 	}
 	if pr.URL != "https://github.com/example/repo/pull/1" {
 		t.Errorf("Fetch() URL = %q, want the PR's own URL", pr.URL)
+	}
+}
+
+func TestFetchCheckTimings(t *testing.T) {
+	r := &fakeRunner{out: `{"url":"https://github.com/example/repo/pull/7","state":"OPEN","statusCheckRollup":[
+		{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-12-06T03:20:00Z","completedAt":"2026-12-06T03:20:10Z"},
+		{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-06T03:21:00Z","completedAt":"2026-12-06T03:22:30Z"},
+		{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","startedAt":"2026-12-06T03:22:30Z","completedAt":"0001-01-01T00:00:00Z"},
+		{"__typename":"CheckRun","name":"lint","status":"QUEUED","startedAt":"0001-01-01T00:00:00Z"},
+		{"__typename":"CheckRun","name":"skipped","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-12-06T03:20:00Z","completedAt":"0001-01-01T00:00:00Z"},
+		{"__typename":"StatusContext","context":"external","state":"SUCCESS"}
+	]}`}
+	pr, err := (&Client{Runner: r}).Fetch("/wt/a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.CI != "PENDING" {
+		t.Errorf("CI = %q, want PENDING", pr.CI)
+	}
+	wire, err := json.Marshal(pr.Info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"state":"OPEN","mergeable":"","ci":"PENDING","unresolved":0,"checks":[{"name":"build","workflow":"CI","started_at":"2026-12-06T03:21:00Z","completed_at":"2026-12-06T03:22:30Z"},{"name":"test","started_at":"2026-12-06T03:22:30Z"}]}`
+	if string(wire) != want {
+		t.Errorf("PR status on the wire = %s, want %s", wire, want)
 	}
 }
 
@@ -178,7 +206,7 @@ func TestAggregateCI(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := aggregateCI(tc.checks); got != tc.want {
+			if got := aggregateCI(latestRuns(tc.checks)); got != tc.want {
 				t.Fatalf("aggregateCI(%+v) = %q, want %q", tc.checks, got, tc.want)
 			}
 		})

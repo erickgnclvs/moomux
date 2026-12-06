@@ -718,6 +718,27 @@ func TestPRFailureKeepsLastGoodAndMergedStopsPolling(t *testing.T) {
 	}
 }
 
+func TestMergedPRWithRunningCheckKeepsPolling(t *testing.T) {
+	s := sess("demo:a", "/wt/a")
+	s.PR = "https://example.test/pr/1"
+	w := newWatcher(&fakeCore{sessions: []session.Session{s}})
+	started := time.Now().Add(-time.Hour)
+	check := prstatus.CheckTiming{Name: "browser tests", StartedAt: started}
+	info := prstatus.Info{State: "MERGED", Checks: []prstatus.CheckTiming{check}}
+	w.pr[s.ID] = prEntry{info: info, ok: true, checkedAt: started, url: s.PR}
+	if !w.prDue(s) {
+		t.Fatal("merged PR with a running check stopped polling")
+	}
+
+	completed := started.Add(time.Minute)
+	check.CompletedAt = &completed
+	info.Checks = []prstatus.CheckTiming{check}
+	w.pr[s.ID] = prEntry{info: info, ok: true, checkedAt: completed, url: s.PR}
+	if w.prDue(s) {
+		t.Fatal("merged PR still polled after its timed check finished")
+	}
+}
+
 // TestHungTmuxDoesNotStallRawSnapshots: liveness polls run off the loop.
 func TestHungTmuxDoesNotStallRawSnapshots(t *testing.T) {
 	core := &fakeCore{

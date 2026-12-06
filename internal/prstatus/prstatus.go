@@ -27,7 +27,17 @@ type Info struct {
 	// Unresolved is the number of open (unresolved) review threads on the
 	// PR — a reviewer's code comment nobody has answered is as much a
 	// "don't merge this yet" as a red check.
-	Unresolved int `json:"unresolved"`
+	Unresolved int           `json:"unresolved"`
+	Checks     []CheckTiming `json:"checks,omitempty"`
+}
+
+// CheckTiming describes a check that has started. No completion time means
+// GitHub last reported the check in progress.
+type CheckTiming struct {
+	Name        string     `json:"name"`
+	Workflow    string     `json:"workflow,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // Runner takes the working directory first, like gitwt.Runner: a
@@ -94,6 +104,7 @@ type rawCheck struct {
 	Name         string `json:"name"`
 	WorkflowName string `json:"workflowName"`
 	StartedAt    string `json:"startedAt"`
+	CompletedAt  string `json:"completedAt"`
 }
 
 // Fetch reports on a pull request via the gh CLI. With prURL set it looks up
@@ -123,10 +134,12 @@ func (c *Client) Fetch(dir, prURL string) (PR, error) {
 	if raw.URL == "" {
 		return PR{}, fmt.Errorf("gh pr view: no URL in the response")
 	}
+	checks := latestRuns(raw.StatusCheckRollup)
 	info := Info{
 		State:     raw.State,
 		Mergeable: raw.Mergeable,
-		CI:        aggregateCI(raw.StatusCheckRollup),
+		CI:        aggregateCI(checks),
+		Checks:    checkTimings(checks),
 	}
 	// Only an open PR's comments are worth flagging, and the extra round
 	// trip is only spent there.
@@ -201,7 +214,7 @@ func ticketIn(title, body string) string {
 	return ""
 }
 
-// aggregateCI collapses every check into a single overall status: any
+// aggregateCI collapses the latest checks into a single overall status: any
 // failure wins outright, otherwise any still-running check makes it PENDING,
 // otherwise PASSING — or NONE if the PR has no checks configured at all.
 func aggregateCI(checks []rawCheck) string {
@@ -209,7 +222,7 @@ func aggregateCI(checks []rawCheck) string {
 		return "NONE"
 	}
 	pending := false
-	for _, c := range latestRuns(checks) {
+	for _, c := range checks {
 		if c.Typename == "StatusContext" {
 			switch c.State {
 			case "FAILURE", "ERROR":
@@ -234,6 +247,33 @@ func aggregateCI(checks []rawCheck) string {
 		return "PENDING"
 	}
 	return "PASSING"
+}
+
+func checkTimings(checks []rawCheck) []CheckTiming {
+	var timings []CheckTiming
+	for _, check := range checks {
+		if check.Typename == "StatusContext" || check.Name == "" {
+			continue
+		}
+		start, err := time.Parse(time.RFC3339, check.StartedAt)
+		if err != nil || start.IsZero() {
+			continue
+		}
+		timing := CheckTiming{Name: check.Name, Workflow: check.WorkflowName, StartedAt: start}
+		switch check.Status {
+		case "COMPLETED":
+			end, err := time.Parse(time.RFC3339, check.CompletedAt)
+			if err != nil || end.IsZero() || end.Before(start) {
+				continue
+			}
+			timing.CompletedAt = &end
+		case "IN_PROGRESS":
+		default:
+			continue
+		}
+		timings = append(timings, timing)
+	}
+	return timings
 }
 
 // latestRuns drops CheckRuns superseded by a newer run of the same job, so a
