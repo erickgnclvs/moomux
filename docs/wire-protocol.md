@@ -244,6 +244,11 @@ TUI replaces its whole view map on every tick rather than merging.
 | `sessions` order | Float pinned sessions above the manual/recent-first sort |
 | `cfg` | Notice that *another* front end changed the config — there is no other way to find out |
 
+`pr.checks` is optional. It contains the latest timed runs, with `name`, an
+optional `workflow`, and RFC 3339 `started_at` and `completed_at` timestamps.
+An absent `completed_at` means the run was in progress at the last refresh.
+Queued checks and statuses without run timestamps still contribute to `pr.ci`.
+
 The last one is subtle and worth stating plainly: **`sessions` is already in
 display order.** A client filters it (by project, by archived — those are the
 client's own view state) and renders the result. It does not sort. Half the

@@ -255,10 +255,17 @@ type prEntry struct {
 	url string
 }
 
-// done reports whether the PR is merged or closed: its status can no longer
-// change, so polling it only costs two gh calls every few minutes.
+// A merged or closed PR can stop polling once its timed checks have finished.
 func (p prEntry) done(url string) bool {
-	return p.ok && p.url == url && (p.info.State == "MERGED" || p.info.State == "CLOSED")
+	if !p.ok || p.url != url || (p.info.State != "MERGED" && p.info.State != "CLOSED") {
+		return false
+	}
+	for _, check := range p.info.Checks {
+		if check.CompletedAt == nil {
+			return false
+		}
+	}
+	return true
 }
 
 type promptEntry struct {
