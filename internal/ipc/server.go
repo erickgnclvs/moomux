@@ -27,6 +27,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/sessionview"
 	"github.com/erickgnclvs/moomux/internal/tui"
+	"github.com/erickgnclvs/moomux/internal/userscript"
 )
 
 // Server exposes a tui.Backend over a unix socket.
@@ -65,6 +66,9 @@ type Server struct {
 	// internal/app owns. Served on the unix socket only (see handle).
 	// Optional; without it the method answers that it can't.
 	Pair func() (Pairing, error)
+	// Projects renames projects and edits userscripts. Optional; without
+	// it those methods answer that this server can't. app.App satisfies it.
+	Projects ProjectAdmin
 
 	// subMu guards the fan-out below. Source.Run is started once, on the
 	// first "Watch" client, and every later client is added as a subscriber
@@ -87,6 +91,16 @@ type Server struct {
 
 	// heartbeat overrides watchHeartbeat when non-zero; tests shrink it.
 	heartbeat time.Duration
+}
+
+// ProjectAdmin is the project administration only the app clients use, so
+// it is not on tui.Backend.
+type ProjectAdmin interface {
+	RenameProject(oldName, newName string) error
+	Userscripts(project string) ([]userscript.Script, error)
+	ReadUserscript(project, event, name string) ([]byte, error)
+	WriteUserscript(project, event, name string, data []byte) error
+	DeleteUserscript(project, event, name string) error
 }
 
 // requestTimeout bounds how long an admitted peer may take to send its
@@ -935,6 +949,8 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return s.mutResult(b.UpdateProject(a.Name, a.Proj))
 	case "RemoveProject":
 		return s.mutResult(b.RemoveProject(a.Name))
+	case "RenameProject", "ListUserscripts", "ReadUserscript", "WriteUserscript", "DeleteUserscript":
+		return s.projectAdmin(method, a)
 
 	case "SetTheme":
 		return s.mutResult(b.SetTheme(a.Theme, a.Appearance))
@@ -954,6 +970,27 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return s.mutResult(b.SetAgentExcluded(a.Agent, a.On))
 	}
 	return Result{}, fmt.Errorf("unknown method %q", method)
+}
+
+func (s *Server) projectAdmin(method string, a Args) (Result, error) {
+	p := s.Projects
+	if p == nil {
+		return Result{}, errors.New("server cannot edit projects or userscripts")
+	}
+	switch method {
+	case "RenameProject":
+		return s.mutResult(p.RenameProject(a.Name, a.NewName))
+	case "ListUserscripts":
+		scripts, err := p.Userscripts(a.Project)
+		return Result{Userscripts: scripts}, err
+	case "ReadUserscript":
+		data, err := p.ReadUserscript(a.Project, a.Event, a.Name)
+		return Result{Data: data}, err
+	case "WriteUserscript":
+		return Result{OK: true}, p.WriteUserscript(a.Project, a.Event, a.Name, a.Data)
+	default:
+		return Result{OK: true}, p.DeleteUserscript(a.Project, a.Event, a.Name)
+	}
 }
 
 // sessionResult adapts the several Set*/Rename methods that all return

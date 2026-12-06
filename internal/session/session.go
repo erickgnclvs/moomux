@@ -320,6 +320,27 @@ func (s *Store) Update(id string, edit func(*Session)) (Session, error) {
 	return sess, nil
 }
 
+// RenameProject moves every session of project from to project to, in one
+// locked save. IDs, worktree paths, branches and tmux names stay as they
+// are: like a renamed session's, an ID is only a key after creation.
+func (s *Store) RenameProject(from, to string) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.reloadLocked(); err != nil {
+		return err
+	}
+	for id, sess := range s.sessions {
+		if sess.Project == from {
+			sess.Project = to
+			s.sessions[id] = sess
+		}
+	}
+	return s.save()
+}
+
 // Reload re-reads the store file from disk, picking up sessions written by
 // another moomux process (e.g. `moomux spawn`) since this Store last loaded.
 func (s *Store) Reload() error {

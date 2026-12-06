@@ -19,6 +19,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/config"
 	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/session"
+	"github.com/erickgnclvs/moomux/internal/userscript"
 )
 
 // DefaultSocket is where `moomux serve` listens unless told otherwise.
@@ -78,6 +79,7 @@ type Args struct {
 	// as every other folder method's single Name/folder-name parameter.
 	NewName string `json:"new_name,omitempty"`
 	Project string `json:"project,omitempty"`
+	Event   string `json:"event,omitempty"` // userscript event: worktree-create or worktree-delete
 	Agent   string `json:"agent,omitempty"`
 	Model   string `json:"model,omitempty"` // SetModelExcluded
 	Ticket  string `json:"ticket,omitempty"`
@@ -179,6 +181,8 @@ type Result struct {
 	Commit      string   `json:"commit,omitempty"`
 	Truncated   bool     `json:"truncated,omitempty"`
 	Uncommitted []string `json:"uncommitted,omitempty"`
+	// Userscripts is ListUserscripts' answer; absent means none.
+	Userscripts []userscript.Script `json:"userscripts,omitempty"`
 	// Pairing is Pair's answer, always present when it succeeds.
 	Pairing *Pairing `json:"pairing,omitempty"`
 }
