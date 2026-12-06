@@ -2931,6 +2931,120 @@ func (a *App) RemoveProject(name string) error {
 	return nil
 }
 
+// RenameProject renames a project in the config, in every one of its
+// sessions, and in its userscripts directory. It leaves session IDs,
+// worktree folders, branches and tmux sessions alone, so live sessions keep
+// running untouched. It refuses a name that is taken, and while a create
+// in this process is still running for the old name.
+//
+// Three files change in turn: userscripts, config, sessions. A failure
+// undoes the earlier steps, best-effort.
+func (a *App) RenameProject(oldName, newName string) error {
+	if oldName == newName {
+		return nil
+	}
+	if !projectNameRE.MatchString(newName) {
+		return fmt.Errorf("project name must start with a letter or digit and use only letters, digits, '.', '_' or '-'")
+	}
+	if userscript.IsEvent(newName) {
+		return fmt.Errorf("%q is reserved for userscripts", newName)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	if err := config.Reload(a.CfgPath, a.Cfg); err != nil {
+		return fmt.Errorf("reload config: %w", err)
+	}
+	p, ok := a.Cfg.Projects[oldName]
+	if !ok {
+		return fmt.Errorf("unknown project %q", oldName)
+	}
+	if _, exists := a.Cfg.Projects[newName]; exists {
+		return fmt.Errorf("project %q already exists", newName)
+	}
+	a.nameMu.Lock()
+	defer a.nameMu.Unlock()
+	for id := range a.reservedNames {
+		if strings.HasPrefix(id, oldName+":") {
+			return fmt.Errorf("a session is still being created in %q — try again when it is done", oldName)
+		}
+	}
+
+	if err := userscript.MoveProject(home, oldName, newName); err != nil {
+		return fmt.Errorf("move userscripts: %w", err)
+	}
+	prevProjects, prevOrder := maps.Clone(a.Cfg.Projects), slices.Clone(a.Cfg.Order)
+	restoreConfig := func() {
+		a.Cfg.Projects, a.Cfg.Order = prevProjects, prevOrder
+		_ = config.Save(a.CfgPath, a.Cfg)
+		_ = userscript.MoveProject(home, newName, oldName)
+	}
+	a.Cfg.Projects = maps.Clone(prevProjects)
+	delete(a.Cfg.Projects, oldName)
+	a.Cfg.Projects[newName] = p
+	a.Cfg.Order = slices.Clone(prevOrder)
+	if i := slices.Index(a.Cfg.Order, oldName); i >= 0 {
+		a.Cfg.Order[i] = newName
+	}
+	if err := config.Save(a.CfgPath, a.Cfg); err != nil {
+		restoreConfig()
+		return fmt.Errorf("save config: %w", err)
+	}
+	if err := a.Store.RenameProject(oldName, newName); err != nil {
+		restoreConfig()
+		return fmt.Errorf("store: %w", err)
+	}
+	return nil
+}
+
+// validScriptProject requires project to be "" (every project) or a
+// configured project, so a client can't create scopes for names that
+// don't exist.
+func (a *App) validScriptProject(project string) (string, error) {
+	if project != "" {
+		if _, ok := a.project(project); !ok {
+			return "", fmt.Errorf("unknown project %q", project)
+		}
+	}
+	return os.UserHomeDir()
+}
+
+// Userscripts lists the global scripts and project's.
+func (a *App) Userscripts(project string) ([]userscript.Script, error) {
+	home, err := a.validScriptProject(project)
+	if err != nil {
+		return nil, err
+	}
+	return userscript.List(home, project)
+}
+
+func (a *App) ReadUserscript(project, event, name string) ([]byte, error) {
+	home, err := a.validScriptProject(project)
+	if err != nil {
+		return nil, err
+	}
+	return userscript.Read(home, project, event, name)
+}
+
+func (a *App) WriteUserscript(project, event, name string, data []byte) error {
+	home, err := a.validScriptProject(project)
+	if err != nil {
+		return err
+	}
+	return userscript.Write(home, project, event, name, data)
+}
+
+func (a *App) DeleteUserscript(project, event, name string) error {
+	home, err := a.validScriptProject(project)
+	if err != nil {
+		return err
+	}
+	return userscript.Delete(home, project, event, name)
+}
+
 // pathWithin reports whether path is strictly inside root.
 func pathWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)

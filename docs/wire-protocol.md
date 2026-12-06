@@ -1343,6 +1343,47 @@ that; over the wire it is still just `ReorderSessions` with the full list.
 **Projects** — `AddProject`, `InitProjectAndAdd`, `AddPlainProject`,
 `UpdateProject`, `RemoveProject`, `MoveProject`.
 
+`RenameProject` takes `name` (the current name) and `new_name`. It renames
+the project in the config and its order, sets `project` on every one of its
+sessions (archived ones too), and moves
+`~/.config/moomux/userscripts/<name>/` to the new name. Session `id`s,
+worktree folders, branches and tmux sessions keep their old names, so live
+sessions run on untouched; an `id` is only a key after creation, as it is
+after `RenameSession`. It refuses a name already taken, a name that is not a
+valid project name or is an event name (`worktree-create`,
+`worktree-delete`), an existing userscripts folder for the new name, and a
+rename while this core is still creating a session in the project.
+
+**Userscripts** — the setup scripts under `~/.config/moomux/userscripts/`
+(see the README). `project` is the scope: empty for every project, or a
+configured project's name. `event` is `worktree-create` or
+`worktree-delete`.
+
+```jsonc
+{"method":"ListUserscripts","args":{"project":"demo"}}
+{"result":{"userscripts":[
+  {"event":"worktree-create","name":"10-env.sh","executable":true,"size":120},
+  {"project":"demo","event":"worktree-create","name":"seed.sh","executable":true,"size":64}]}}
+{"method":"ReadUserscript","args":{"project":"demo","event":"worktree-create","name":"seed.sh"}}
+{"result":{"data":"IyEvYmluL3NoCg=="}}
+{"method":"WriteUserscript","args":{"project":"demo","event":"worktree-create","name":"seed.sh","data":"IyEvYmluL3NoCg=="}}
+{"method":"DeleteUserscript","args":{"project":"demo","event":"worktree-create","name":"seed.sh"}}
+```
+
+`ListUserscripts` answers the global scripts, then the project's (when
+`project` is set), each in the order they run; `userscripts` is absent when
+there are none. `data` is base64, capped at 1 MB. `WriteUserscript` creates
+or replaces a file atomically: a new script is made executable (only
+executable scripts run), and an existing one keeps its mode, so a script
+turned off with `chmod -x` stays off. A name must start with a letter or
+digit and use only letters, digits, `.`, `_` and `-`. Every path is opened
+through an `os.Root` on the userscripts folder, so neither `..` nor a
+symlink reaches outside it.
+
+These five methods arrived together. A client probes `ListUserscripts`: an
+`unknown method` error means the core has neither, and the client hides
+project renaming and the script editor.
+
 **Settings** — `SetTheme`, `SetAutoSubmitDefault`, `SetSortRecentFirst`,
 `SetAutoTmux`, `SetCompactDetail`, `SetTerminalPane`, `SetModelExcluded` (`agent`, `model`, `on` = hidden),
 `SetAgentExcluded` (`agent`, `on` = hidden).

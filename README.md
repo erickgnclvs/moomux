@@ -374,6 +374,8 @@ Drop an executable script into `~/.config/moomux/userscripts/worktree-create/` a
 
 To scope a script to one project instead of every project, put it under `~/.config/moomux/userscripts/<project>/worktree-create/` or `~/.config/moomux/userscripts/<project>/worktree-delete/` (`<project>` is the project name as configured in moomux). Global scripts run first, then any project-specific ones for the same event.
 
+The Moomux app can list, edit, add and remove these scripts from a project's settings. Renaming a project moves its script folder with it.
+
 These directories live in your global config, outside any repo moomux manages — scripts here are local to your machine and never committed or pushed by a project.
 
 Each script gets these environment variables:
