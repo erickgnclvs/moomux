@@ -19,6 +19,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/config"
 	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/session"
+	"github.com/erickgnclvs/moomux/internal/transcribe"
 	"github.com/erickgnclvs/moomux/internal/userscript"
 )
 
@@ -46,8 +47,13 @@ type responseOf[T any] struct {
 // sentinels maps wire codes to the sentinel errors the TUI branches on.
 // tui/update.go's errors.Is(err, gitwt.ErrNotGitRepo) drives the "git init
 // it / add as plain" choice; without this the remote TUI would show a dead
-// error string and the user could never reach that dialog.
-var sentinels = map[string]error{"not_git_repo": gitwt.ErrNotGitRepo}
+// error string and the user could never reach that dialog. voice_setup is
+// the chat view's: Transcribe on a core missing whisper-cli, ffmpeg or the
+// model shows a setup note rather than a failed clip.
+var sentinels = map[string]error{
+	"not_git_repo": gitwt.ErrNotGitRepo,
+	"voice_setup":  transcribe.ErrNotSetUp,
+}
 
 // codeFor returns the wire code for err, or "" if it isn't a sentinel.
 func codeFor(err error) string {
@@ -115,7 +121,8 @@ type Args struct {
 	On        bool           `json:"on,omitempty"` // archived / recentFirst / compact / autoTmux
 	Proj      config.Project `json:"proj"`
 	// Data is SaveFile's contents, base64 on the wire (encoding/json's
-	// []byte); Name carries the file's original name.
+	// []byte); Name carries the file's original name. For Transcribe, the
+	// recorded clip, in any format ffmpeg reads.
 	Data []byte `json:"data,omitempty"`
 	// Path is ReadFile's path, as tapped in a pane: absolute, ~-relative,
 	// or relative to the pane's cwd or the session's worktree, possibly
@@ -169,6 +176,9 @@ type Result struct {
 	// Data is ReadFile's and ReadBaseFile's file contents, base64 on the
 	// wire like Args.Data.
 	Data []byte `json:"data,omitempty"`
+	// Text is Transcribe's answer: what was said, on one line, for the
+	// person to edit before sending.
+	Text string `json:"text,omitempty"`
 	// Patch, Base, Commit and Truncated are Diff's answer: raw `git diff`
 	// text, headers and all; the ref it was taken against (HEAD means
 	// uncommitted work only); the commit it was taken against; and whether

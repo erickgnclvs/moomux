@@ -26,6 +26,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/sessionview"
+	"github.com/erickgnclvs/moomux/internal/transcribe"
 	"github.com/erickgnclvs/moomux/internal/tui"
 	"github.com/erickgnclvs/moomux/internal/userscript"
 )
@@ -789,6 +790,14 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 	case "SaveFile":
 		path, err := saveFile(os.TempDir(), a.Name, a.Data)
 		return Result{Path: path}, err
+	case "Transcribe":
+		// ponytail: one clip at a time is the norm; a burst of them would
+		// queue on the GPU. Bound each so a wedged whisper-cli can't hold
+		// the connection forever.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		text, err := transcribe.Audio(ctx, transcribe.Model(), a.Data)
+		return Result{Text: text}, fileErr(method, err)
 	case "ReadFile":
 		bases, roots, err := s.fileScope(a.ID)
 		if err != nil {
