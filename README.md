@@ -137,6 +137,23 @@ pairing a second phone, changes nothing. To close it again, remove
 `tailnet_listen` from `~/.config/moomux/config.toml` and
 `brew services restart moomux`.
 
+### Voice input
+
+The chat view's mic button turns speech into text in the message box, on the
+computer running moomux: you edit it and send it as an ordinary message, and
+no audio goes to the agent. It needs whisper.cpp, ffmpeg and a speech model
+there:
+
+```bash
+brew install whisper-cpp ffmpeg
+mkdir -p ~/.local/share/moomux/models
+curl -L -o ~/.local/share/moomux/models/ggml-small.en.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
+```
+
+The model is about 466 MB and English only. moomux looks for it at exactly
+that path. A 30-second clip takes about 2.5 seconds on an M4.
+
 ## Recommended tmux config
 
 moomux launches plain tmux sessions, so tmux settings come from your own config. The first time you run `moomux`, it offers to add the block below to `~/.tmux.conf` for you (only asked once — say no and it won't ask again). To add it yourself instead:

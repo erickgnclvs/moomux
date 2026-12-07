@@ -500,7 +500,8 @@ release as the Swift side's, and nothing else reads the shape.
 `code` names a sentinel error the client branches on, since `errors.Is` can't
 survive a string round trip. Only sentinels a front end actually tests for
 need one; today that's `not_git_repo`, which drives the "init it here / add
-as plain folder" dialog.
+as plain folder" dialog, and `voice_setup`, which tells the chat view to show
+its voice setup note rather than a failed clip (see `Transcribe`).
 
 ### Methods
 
@@ -630,6 +631,30 @@ anywhere. Neither `../` nor a symlink escapes, and the open goes through an
 a regular file (checked before opening — opening a named pipe would block),
 capped at 32 MB like `SaveFile`. Errors are written to be shown to the user
 as-is.
+
+`Transcribe` takes `data` (base64): one recorded clip, in whatever format the
+recorder wrote — a webview's MediaRecorder gives webm/opus or mp4/aac, and the
+core doesn't need to be told which. It answers `text`: what was said, on one
+line, for the chat view to put in its message box. The person edits it and
+sends it as an ordinary message, so no audio reaches the agent. The core runs
+ffmpeg (to 16 kHz mono wav) and then whisper.cpp's `whisper-cli`, both found on
+its PATH, with the model at `~/.local/share/moomux/models/ggml-small.en.bin`
+(English only). A 30-second clip takes about 2.5 s on an M4; the first clip
+after the model is downloaded takes longer, once.
+
+```jsonc
+{"method": "Transcribe", "args": {"data": "GkXfo59ChoEBQveBAULygQRC84EIQoKE..."}}
+{"result": {"text": "Hey, can you take a look at the session list?"}}
+// whisper-cli, ffmpeg or the model missing: show the setup note
+{"err": "Transcribe: voice input isn't set up on the computer running moomux: whisper-cli is not installed; no model at /Users/me/.local/share/moomux/models/ggml-small.en.bin", "code": "voice_setup"}
+// anything else is this clip failing, with no code
+{"err": "Transcribe: could not read the recording: Invalid data found when processing input"}
+```
+
+`voice_setup` lists everything missing at once, so setting up is one trip. A
+silent clip comes back as whisper's guess (often `you`) rather than an error;
+the person sees it before anything is sent. An older core answers
+`unknown method "Transcribe"`.
 
 `ResolveFile` takes the same `id` and `path` and answers only `path`: the file
 `ReadFile` would read, by exactly the same resolution and refusals, without
