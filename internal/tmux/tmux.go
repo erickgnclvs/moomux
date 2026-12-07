@@ -594,6 +594,16 @@ func (c *Client) KillSession(name string) error {
 	return err
 }
 
+// Panes returns the ids ("%572") of every pane in session name. A pane id
+// survives a session rename, which the name Claude recorded does not.
+func (c *Client) Panes(name string) ([]string, error) {
+	out, err := c.Runner.Run("list-panes", "-s", "-t", Exact(name), "-F", "#{pane_id}")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
 // paneTrees lists every process running under name's panes. It has to run
 // before the kill: survivors are reparented once their pane's shell dies,
 // and nothing then ties them to the session.

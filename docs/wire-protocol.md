@@ -948,11 +948,16 @@ conversation each running Claude has open by `cwd` and `sessionId`, and the
 tmux pane it runs in (`tmux`). The newest record for the session's worktree
 wins, preferring one whose tmux session is this session's: a plain project
 runs every session in one folder, so a record naming another tmux session is
-never used. The core asks again every 2 s, so a `/clear` (which starts a new
-conversation) switches the stream.
+never used. Claude writes that pane once, at startup, so after a session
+rename the record still has the old tmux session name; a record whose pane
+id (`%572`) is one of this session's panes is this session's too, since tmux
+keeps pane ids across a rename. The core asks again every 2 s, so a `/clear`
+(which starts a new conversation) switches the stream.
 `Session.Conversation`'s pinned ID is the fallback — it is set only by Start
-fresh, so most sessions never have one. Neither found, or no transcript
-written yet, is the error above. Other agents answer `chat works with claude
+fresh, so most sessions never have one. Neither found is the error above.
+A fresh Claude records its conversation at once but writes the transcript
+only with the first prompt: until then the answer is ok and an empty reset,
+and the first messages arrive as appends once the file exists. Other agents answer `chat works with claude
 sessions only, for now`; an unknown id answers `unknown session`. A core
 older than this answers `unknown method "Conversation"`.
 

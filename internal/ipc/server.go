@@ -54,6 +54,11 @@ type Server struct {
 	// Optional; without it paths resolve against the worktree.
 	// tmux.Client.ActivePaneCwd satisfies this.
 	PaneCwd func(tmuxSession string) (string, error)
+	// Panes lists a tmux session's pane ids, which tie a Claude to its
+	// session across a rename (see conversation.ClaudeTranscript).
+	// Optional; without it only the recorded name does.
+	// tmux.Client.Panes satisfies this.
+	Panes func(tmuxSession string) ([]string, error)
 	// SendPrompt types a message into a Claude session's input box and
 	// submits it; SendKeys presses keys there to answer a menu. They are
 	// the chat's composer and menu buttons. Optional; without them the

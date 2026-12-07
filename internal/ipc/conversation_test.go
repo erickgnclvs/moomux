@@ -3,6 +3,7 @@ package ipc
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -108,8 +109,68 @@ func TestConversationNotClaude(t *testing.T) {
 		"chat works with claude sessions only, for now")
 }
 
-// A parked session, or one whose Claude quit before writing anything, has
-// no transcript to show: the client gets a plain reason, not a hang.
+// A renamed session's Claude still records the old tmux name; its pane,
+// which tmux keeps across the rename, is what ties it to the session.
+func TestConversationRenamedSession(t *testing.T) {
+	wt := claudeWorktree(t) // Claude recorded "moomux-a:@1.%1"
+	b := &fakeBackend{
+		sessions: []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: wt, TmuxSession: "moomux-b"}},
+		panes: func(name string) ([]string, error) {
+			if name != "moomux-b" {
+				return nil, errors.New("can't find session")
+			}
+			return []string{"%1"}, nil
+		},
+	}
+	c, _ := start(t, b, &config.Config{}, nil)
+	_, r := openConversation(t, c, "moomux:a")
+	var ok response
+	readLine(t, r, &ok)
+	if !ok.Result.OK || ok.Err != "" {
+		t.Fatalf("first line = %+v, want ok", ok)
+	}
+	var f chat.Frame
+	readLine(t, r, &f)
+	if !f.Reset || len(f.Items) != 1 || f.Items[0].Text != "hi" {
+		t.Fatalf("frame = %+v, want a reset with the one item", f)
+	}
+}
+
+// A fresh Claude has a record but writes its transcript only with the first
+// prompt: the chat opens empty, with no error, and fills in after.
+func TestConversationBeforeFirstPrompt(t *testing.T) {
+	wt := claudeWorktree(t)
+	transcript := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", prompt.EncodeCwd(wt), "c1.jsonl")
+	body, err := os.ReadFile(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(transcript); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, &fakeBackend{sessions: []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: wt, TmuxSession: "moomux-a"}}}, &config.Config{}, nil)
+	_, r := openConversation(t, c, "moomux:a")
+	var ok response
+	readLine(t, r, &ok)
+	if !ok.Result.OK || ok.Err != "" {
+		t.Fatalf("first line = %+v, want ok", ok)
+	}
+	var f chat.Frame
+	readLine(t, r, &f)
+	if !f.Reset || f.Items == nil || len(f.Items) != 0 {
+		t.Fatalf("frame = %+v, want an empty reset", f)
+	}
+	if err := os.WriteFile(transcript, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readLine(t, r, &f)
+	if f.Reset || len(f.Items) != 1 || f.Items[0].Text != "hi" {
+		t.Fatalf("frame = %+v, want the first message appended", f)
+	}
+}
+
+// A parked session, or one whose Claude quit, has no record and no
+// transcript to show: the client gets a plain reason, not a hang.
 func TestConversationNoTranscript(t *testing.T) {
 	claudeWorktree(t)
 	conversationRefused(t, []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: "/work/elsewhere"}},

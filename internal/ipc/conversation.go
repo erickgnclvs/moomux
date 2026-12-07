@@ -48,7 +48,12 @@ func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 	opened := false
 	err := chat.Follow(ctx,
 		func() (string, error) {
-			return conversation.ClaudeTranscript(sess.WorktreePath, sess.TmuxSession, pinned)
+			var panes []string
+			if s.Panes != nil {
+				// A parked session has none; the recorded name still counts.
+				panes, _ = s.Panes(sess.TmuxSession)
+			}
+			return conversation.ClaudeTranscript(sess.WorktreePath, sess.TmuxSession, panes, pinned)
 		},
 		func(f chat.Frame) error {
 			// A client that stops reading must not hold this goroutine

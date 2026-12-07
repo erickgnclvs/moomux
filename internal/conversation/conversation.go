@@ -115,23 +115,26 @@ func ClaudeSaved(cwd, id string) (bool, error) {
 // (sessions/<pid>.json): the newest one for cwd is the conversation on
 // screen, and it follows /clear, which a pinned ID does not. The pinned ID,
 // set only by Start fresh, is the fallback when no process record names cwd.
-// A live ID whose transcript is not written yet is not traded for an older
-// pinned one: that would show the wrong conversation.
+// A live ID's transcript is written only with its first prompt: until then
+// the path returned does not exist yet, and the chat is empty, not missing.
+// It is never traded for an older pinned one: that would show the wrong
+// conversation.
 //
 // A plain project runs every session in one folder, so cwd alone can name
 // a neighbour's Claude. Claude records the tmux pane it runs in
-// ("<session>:@<window>.%<pane>"): a record naming tmuxSession is this
-// session's and wins; one naming another tmux session is never used; one
-// with no pane (an older Claude, or one outside tmux) counts only when no
-// record names tmuxSession.
-func ClaudeTranscript(cwd, tmuxSession, pinnedID string) (string, error) {
+// ("<session>:@<window>.%<pane>"), once, at startup: a record naming
+// tmuxSession, or one of its panes (tmux keeps pane ids across a session
+// rename, the name in the record goes stale), is this session's and wins;
+// any other tmux pane is never used; a record with no pane (an older
+// Claude, or one outside tmux) counts only when no record is this session's.
+func ClaudeTranscript(cwd, tmuxSession string, panes []string, pinnedID string) (string, error) {
 	root, err := claudeDir()
 	if err != nil {
 		return "", err
 	}
 	paths := cwdPaths(cwd)
-	// rank: 1 names this tmux session, 0 names none; newest is within rank.
-	id, rank, newest := pinnedID, -1, int64(-1)
+	// rank: 1 is this session's (by name or pane), 0 names none; newest is within rank.
+	id, rank, newest, liveCWD := pinnedID, -1, int64(-1), ""
 	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*.json"))
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -150,13 +153,17 @@ func ClaudeTranscript(cwd, tmuxSession, pinnedID string) (string, error) {
 		}
 		r := 0
 		if live.Tmux != "" {
-			if name, _, _ := strings.Cut(live.Tmux, ":"); name != tmuxSession {
+			name, _, _ := strings.Cut(live.Tmux, ":")
+			pane := live.Tmux[strings.LastIndex(live.Tmux, ".")+1:]
+			// ponytail: a pane moved into another session (join-pane) still
+			// counts here by its old name; check panes alone if that matters.
+			if name != tmuxSession && !slices.Contains(panes, pane) {
 				continue
 			}
 			r = 1
 		}
 		if r > rank || r == rank && live.UpdatedAt > newest {
-			id, rank, newest = live.SessionID, r, live.UpdatedAt
+			id, rank, newest, liveCWD = live.SessionID, r, live.UpdatedAt, filepath.Clean(live.CWD)
 		}
 	}
 	// The ID becomes a file name: one that is not a bare name names nothing.
@@ -166,6 +173,10 @@ func ClaudeTranscript(cwd, tmuxSession, pinnedID string) (string, error) {
 			if _, err := os.Stat(t); err == nil {
 				return t, nil
 			}
+		}
+		// Claude writes it under the cwd it recorded.
+		if liveCWD != "" {
+			return filepath.Join(root, "projects", prompt.EncodeCwd(liveCWD), id+".jsonl"), nil
 		}
 	}
 	return "", errors.New("no claude conversation found for this session")

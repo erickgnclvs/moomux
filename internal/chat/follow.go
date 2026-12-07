@@ -32,7 +32,9 @@ type Frame struct {
 // the newest backlog items, then each batch of complete lines Claude
 // appends. A half-written line is left until its newline arrives. A file
 // that shrank, or a new path from resolve, is sent again as a reset; a
-// resolve error keeps the current path. Follow returns resolve's first
+// resolve error keeps the current path. A path that does not exist yet is
+// an empty transcript until it does: a fresh Claude writes its file only
+// with the first prompt. Follow returns resolve's first
 // error before any emit, a read error, emit's error, or ctx.Err().
 func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame) error) error {
 	path, err := resolve()
@@ -102,6 +104,9 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 // Scanner's default cap, and a line has no upper bound to raise it to.
 func read(path string, off int64, keep int) (items []Item, more bool, end int64, err error) {
 	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return []Item{}, false, off, nil
+	}
 	if err != nil {
 		return nil, false, off, err
 	}
