@@ -111,6 +111,20 @@ func TestFollowEmptyFileResetsWithNoItems(t *testing.T) {
 	}
 }
 
+// A fresh Claude's transcript does not exist until its first prompt: the
+// chat starts empty and fills in once Claude writes it.
+func TestFollowWaitsForTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	frames := follow(t, fixed(path))
+	if f := next(t, frames); !f.Reset || f.Items == nil || len(f.Items) != 0 {
+		t.Fatalf("first frame = %+v, want a reset with an empty, non-nil list", f)
+	}
+	appendFile(t, path, say(t, "a", "one"))
+	if f := next(t, frames); f.Reset || ids(f) != "a:0" {
+		t.Fatalf("frame = %+v, want a appended", f)
+	}
+}
+
 func TestFollowPartialLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	appendFile(t, path, say(t, "a", "one"))

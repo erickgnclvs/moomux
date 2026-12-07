@@ -1252,7 +1252,7 @@ func runServe(args []string) error {
 	fmt.Fprintln(os.Stderr, "moomux: serving on", *sock)
 	srv := &ipc.Server{
 		Backend: a, Config: a.ConfigSnapshot, AgentOptions: a.AgentOptions,
-		Source: buildSource(a, home), PaneCwd: a.Tmux.ActivePaneCwd,
+		Source: buildSource(a, home), PaneCwd: a.Tmux.ActivePaneCwd, Panes: a.Tmux.Panes,
 		SendPrompt: a.SendPrompt, SendKeys: a.SendKeys, Projects: a,
 	}
 	// The tailnet listener is a second front door onto the same handler, for

@@ -50,7 +50,8 @@ type fakeBackend struct {
 	cfg               *config.Config
 	agentOptions      []config.AgentOption
 	openCodeCatalog   config.OpenCodeModelCatalog
-	paneCwd           func(string) (string, error) // Server.PaneCwd
+	paneCwd           func(string) (string, error)   // Server.PaneCwd
+	panes             func(string) ([]string, error) // Server.Panes
 	tmuxMismatches    []string
 	tmuxCheckErr      error
 	mu                sync.Mutex
@@ -273,7 +274,7 @@ func (w *fakeWatcher) Run(ctx context.Context, out chan<- sessionview.Snapshot) 
 func start(t *testing.T, b *fakeBackend, cfg *config.Config, src sessionview.Source) (*Client, *trackingListener) {
 	t.Helper()
 	b.cfg = cfg
-	return serve(t, &Server{Backend: b, Config: snapshotter(b, cfg), AgentOptions: func() []config.AgentOption { return b.agentOptions }, Source: src, PaneCwd: b.paneCwd})
+	return serve(t, &Server{Backend: b, Config: snapshotter(b, cfg), AgentOptions: func() []config.AgentOption { return b.agentOptions }, Source: src, PaneCwd: b.paneCwd, Panes: b.panes})
 }
 
 // serve runs srv on a fresh socket for the length of the test.
