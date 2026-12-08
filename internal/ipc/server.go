@@ -60,6 +60,10 @@ type Server struct {
 	// Optional; without it only the recorded name does.
 	// tmux.Client.Panes satisfies this.
 	Panes func(tmuxSession string) ([]string, error)
+	// RunningAgent names the agent running in a tmux session's agent pane
+	// now, which the chat follows rather than the one the session was
+	// started with. Optional. tmux.Client.RunningAgent satisfies this.
+	RunningAgent func(tmuxSession string) string
 	// SendPrompt types a message into a Claude session's input box and
 	// submits it; SendKeys presses keys there to answer a menu, and
 	// SendText types the answer into a menu option's own text field. They

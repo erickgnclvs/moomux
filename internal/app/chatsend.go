@@ -65,13 +65,19 @@ func promptBox(screen string) (typed string, ok bool) {
 	return strings.Join(text, "\n"), true
 }
 
-// chatSession is the live Claude session id names.
+// chatSession is the live Claude session id names. Claude is the one in
+// its pane now, which can differ from the agent it was started with, as
+// the chat it sends from follows (see ipc's conversation).
 func (a *App) chatSession(id string) (session.Session, error) {
 	s, ok := a.Store.Get(id)
 	if !ok {
 		return s, fmt.Errorf("no session %q", id)
 	}
-	if s.AgentName() != "claude" {
+	switch agent := a.Tmux.RunningAgent(s.TmuxSession); {
+	case agent == "claude":
+	case agent != "":
+		return s, fmt.Errorf("%s is running in this session; chat sends only to Claude", agent)
+	case s.AgentName() != "claude":
 		return s, errors.New("chat sends only to Claude sessions")
 	}
 	if live, err := a.Tmux.HasSession(s.TmuxSession); err != nil || !live || s.TmuxSession == "" {

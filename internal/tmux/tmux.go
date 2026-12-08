@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -494,6 +495,38 @@ func (c *Client) OpenCodeAcceptingPaste(session string) (bool, error) {
 	running := strings.HasPrefix(name, "opencode") || name == "bun" || name == "node"
 	return running && paste == "1", err
 }
+
+// RunningAgent names the agent in the foreground of session's agent pane
+// now: claude, codex, opencode or antigravity, or "" for anything else (a
+// shell, no session). That can differ from the agent the session was
+// started with: nothing stops someone quitting one agent and starting
+// another in the same pane.
+func (c *Client) RunningAgent(session string) string {
+	out, err := c.runAgentPane(session, "display-message", "-p", "-t", agentTarget, "#{pane_current_command}")
+	if err != nil {
+		return ""
+	}
+	name := filepath.Base(strings.TrimSpace(out))
+	// A native Claude Code runs as a binary named for its version (2.1.339).
+	if name == "claude" || claudeVersion.MatchString(name) {
+		return "claude"
+	}
+	// ponytail: an npm install shows as node or bun, whichever agent it is
+	// (an npm Claude too, on macOS, where tmux reads the executable's name
+	// and not process.title), so it names none; read the pane's process
+	// arguments if that ever matters.
+	for _, a := range []string{"opencode", "codex", "agy", "antigravity"} {
+		if strings.HasPrefix(name, a) {
+			if a == "agy" {
+				return "antigravity"
+			}
+			return a
+		}
+	}
+	return ""
+}
+
+var claudeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // SetWindowName renames session's window. ConfigureTitleTracking already
 // turned on set-titles/set-titles-string for the window, so terminals whose

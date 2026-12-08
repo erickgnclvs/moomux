@@ -982,9 +982,23 @@ keeps pane ids across a rename. The core asks again every 2 s, so a `/clear`
 fresh, so most sessions never have one. Neither found is the error above.
 A fresh Claude records its conversation at once but writes the transcript
 only with the first prompt: until then the answer is ok and an empty reset,
-and the first messages arrive as appends once the file exists. Other agents answer `chat works with claude
-sessions only, for now`; an unknown id answers `unknown session`. A core
-older than this answers `unknown method "Conversation"`.
+and the first messages arrive as appends once the file exists.
+
+The chat follows the agent running in the session's pane now, not the agent
+the session was started with (`agent`): nothing stops someone quitting
+OpenCode and running `claude` in the same pane. Claude's record naming the
+pane is what finds its conversation, whatever `agent` says. The other way
+round, the core reads the agent pane's foreground program
+(`#{pane_current_command}`); when it is another agent the answer is `<agent>
+is running in this session; chat works with claude sessions only, for now`,
+and on an open stream the next check sends an empty reset (clearing the
+Claude conversation that agent replaced) and closes the connection, so a
+client that reconnects hears why. An agent tmux sees only as `node` or `bun`
+(an npm install) is not recognized this way. A session with no Claude
+answers the error above; an unknown id answers `unknown session`. A core
+older than this answers `unknown method "Conversation"`, and one older than
+the agent-following change answers `chat works with claude sessions only,
+for now` for any session not started with Claude.
 
 **Frames are appends, not absolute state.** `Watch` resends the whole
 snapshot because it is small; a transcript reaches 24 MB, too much to resend
@@ -1048,7 +1062,9 @@ stops reading is dropped rather than holding a goroutine forever.
 ```
 
 Both reach the Claude Code pane the terminal shows, so chat and terminal
-stay one session. Claude sessions only.
+stay one session. Claude only: one running in the pane now, as the
+`Conversation` stream follows, or a session started with Claude when the pane
+shows no other agent.
 
 `SendPrompt` types `prompt` into Claude Code's input box and submits it,
 pressing Enter again if the box hasn't emptied. It refuses when a menu is

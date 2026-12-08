@@ -1253,7 +1253,7 @@ func runServe(args []string) error {
 	srv := &ipc.Server{
 		Backend: a, Config: a.ConfigSnapshot, AgentOptions: a.AgentOptions,
 		Source: buildSource(a, home), PaneCwd: a.Tmux.ActivePaneCwd, Panes: a.Tmux.Panes,
-		SendPrompt: a.SendPrompt, SendKeys: a.SendKeys, SendText: a.SendText, Projects: a,
+		RunningAgent: a.Tmux.RunningAgent, SendPrompt: a.SendPrompt, SendKeys: a.SendKeys, SendText: a.SendText, Projects: a,
 	}
 	// The tailnet listener is a second front door onto the same handler, for
 	// clients that cannot reach a unix socket (a phone). Its absence is
