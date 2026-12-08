@@ -560,7 +560,7 @@ on the connected core. Omit `args` (or send `{}`).
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
-`SendPrompt`, `SendKeys` (see their section below).
+`SendPrompt`, `SendKeys`, `SendText` (see their section below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -1036,12 +1036,13 @@ its request; the core reads the connection only to notice it close, and then
 stops polling. As with `Watch`, each write has a deadline, so a client that
 stops reading is dropped rather than holding a goroutine forever.
 
-### `SendPrompt` and `SendKeys`: the chat answers into the same pane
+### `SendPrompt`, `SendKeys` and `SendText`: the chat answers into the same pane
 
 ```jsonc
 {"method": "SendPrompt", "args": {"id": "moomux:a", "prompt": "fix the test"}}
 {"method": "SendKeys", "args": {"id": "moomux:a", "keys": ["2"]}}
-// both answer
+{"method": "SendText", "args": {"id": "moomux:a", "key": "3", "text": "2 days"}}
+// each answers
 {"result": {"ok": true}}
 {"err": "a menu is open in the terminal; answer it first"}
 ```
@@ -1065,6 +1066,15 @@ toggles one) and Tab moves to the next question. It refuses while the
 input box shows, where a digit would type and Escape would stop Claude's
 turn. A client reads the menu with `Capture` while the session's state is
 `needs-input`, and again before it sends a key.
+
+`SendText` types `text` into the menu option `key` names, the one that takes
+typed text (a question's "Type something", a plan's "Tell Claude what to
+change"), then presses Enter. Only Claude Code's cursor sends typing there,
+so a client first moves the cursor onto that option with `Up`/`Down` (in a
+multi-select a digit only toggles it). The core types only while the cursor
+is on that option and it is still empty, and presses Enter only once the
+option shows the text; otherwise it refuses, since the text's digits would
+pick options elsewhere. `text` is one line of at most 1000 characters.
 
 ### What terminates a request
 

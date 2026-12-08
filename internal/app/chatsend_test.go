@@ -184,3 +184,71 @@ func TestSendKeysNeedsAMenuOnScreen(t *testing.T) {
 		}
 	}
 }
+
+// The question above with Claude Code's cursor moved onto its typed option,
+// and then with the answer typed there.
+var (
+	screenField  = strings.Replace(strings.Replace(screenAsk, "❯ 1. Red", "  1. Red", 1), "  3. Type something.", "❯ 3. Type something.", 1)
+	screenFilled = strings.Replace(screenField, "❯ 3. Type something.", "❯ 3. 2 days", 1)
+)
+
+func TestSendTextTypesIntoTheFieldThenPressesEnter(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {screenField, screenField, screenFilled}}
+	if err := a.SendText(id, "3", " 2 days "); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range tm.calls {
+		if c[0] == "send-keys" {
+			got = append(got, strings.Join(c, " "))
+		}
+	}
+	want := []string{"send-keys -t =moomux-chat:^ -l -- 2 days", "send-keys -t =moomux-chat:^ Enter"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("send-keys = %q, want %q", got, want)
+	}
+}
+
+// The text goes only into the empty typed option the cursor is on: anywhere
+// else its digits would pick options.
+func TestSendTextRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen, key, text string
+	}{
+		{"the cursor is on another option", screenAsk, "3", "2 days"},
+		{"the cursor's option takes no text", screenField, "1", "2 days"},
+		{"the option already holds text", screenFilled, "3", "2 days"},
+		{"no menu is open", screenIdle, "3", "2 days"},
+		{"a key that is no option", screenField, "Enter", "2 days"},
+		{"a newline would press Enter early", screenField, "3", "2\ndays"},
+		{"nothing to send", screenField, "3", "  "},
+		{"too long", screenField, "3", strings.Repeat("a", 1001)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tm, id := chatApp(t, "")
+			tm.out[captureStyled] = tc.screen
+			if err := a.SendText(id, tc.key, tc.text); err == nil {
+				t.Fatal("sent")
+			}
+			for _, c := range tm.calls {
+				if c[0] == "send-keys" {
+					t.Fatalf("typed into the pane: %q", c)
+				}
+			}
+		})
+	}
+}
+
+// Enter goes only to the field showing the answer: a menu that replaced it
+// would take Enter as a pick of its focused option.
+func TestSendTextNeverPressesEnterIntoAnotherMenu(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {screenField, screenPerm}}
+	if err := a.SendText(id, "3", "2 days"); err == nil {
+		t.Fatal("no error")
+	}
+	if enterIndex(tm.calls) >= 0 {
+		t.Fatalf("pressed Enter into the menu: %q", tm.calls)
+	}
+}
