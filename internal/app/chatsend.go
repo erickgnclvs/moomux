@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/erickgnclvs/moomux/internal/session"
 )
@@ -21,7 +23,15 @@ var (
 	// chatKeys are the keys a menu takes: a digit picks or toggles an
 	// option, Tab moves to the next question, Escape cancels.
 	chatKeys = regexp.MustCompile(`^([1-9]|Enter|Escape|Tab|BTab|Up|Down|Space)$`)
+	// menuCursor is the option Claude Code's cursor is on: its digit and label.
+	menuCursor = regexp.MustCompile(`(?m)^\s*❯\s*([1-9])\.\s+(.*?)\s*$`)
+	// emptyField is an option that takes typed text, before any is typed:
+	// a question's "Type something", a plan's "Tell Claude what to change".
+	emptyField = regexp.MustCompile(`^(\[.\]\s+)?(Type something|Tell Claude what to change)`)
 )
+
+// maxAnswer is the most characters SendText types: one answer, not a prompt.
+const maxAnswer = 1000
 
 // promptBox reads Claude Code's input box from a capture taken with its
 // styles: the lines between the screen's last two rules. ok is false when
@@ -159,4 +169,64 @@ func (a *App) SendKeys(id string, keys []string) error {
 		return errors.New("no menu is open in the terminal")
 	}
 	return a.Tmux.SendKeys(s.TmuxSession, keys...)
+}
+
+// SendText types text into the menu option key names, the one that takes
+// typed text, and presses Enter, as answering in the terminal would. The
+// chat first moves Claude Code's cursor onto that option with SendKeys:
+// only the cursor sends typing there, and elsewhere the text's own digits
+// would pick options. So the text goes only while the cursor is on that
+// option, still empty, and Enter only once the option shows the text.
+func (a *App) SendText(id, key, text string) error {
+	text = strings.TrimSpace(text)
+	switch {
+	case len(key) != 1 || key < "1" || key > "9":
+		return fmt.Errorf("key %q isn't a menu option", key)
+	case text == "":
+		return errors.New("nothing to send")
+	case strings.ContainsFunc(text, unicode.IsControl) || utf8.RuneCountInString(text) > maxAnswer:
+		// A newline would press Enter in the field before the answer ends.
+		return fmt.Errorf("an answer is one line of at most %d characters", maxAnswer)
+	}
+	s, err := a.chatSession(id)
+	if err != nil {
+		return err
+	}
+	if !a.menuCursorOn(s.TmuxSession, key, emptyField.MatchString) {
+		return errors.New("the menu's cursor isn't on its option for typing; answer it in the terminal")
+	}
+	if err := a.Tmux.TypeText(s.TmuxSession, text); err != nil {
+		return err
+	}
+	// Enter is its own keypress after a gap (see PasteText), and goes only
+	// to the option showing the answer: a menu that opened since would take
+	// it as a pick of its focused option.
+	if !a.menuCursorOn(s.TmuxSession, key, func(label string) bool { return !emptyField.MatchString(label) }) {
+		return errors.New("the answer is in the terminal's menu but didn't send; press Enter there")
+	}
+	return a.Tmux.PressEnter(s.TmuxSession)
+}
+
+// menuCursorOn reads the pane until a menu shows with its cursor on option
+// key and a label ok accepts, for a few polls: the screen can take a moment
+// to catch up with the last keys.
+func (a *App) menuCursorOn(tmuxSession, key string, ok func(label string) bool) bool {
+	for i := 0; i <= enterConfirmPolls; i++ {
+		if i > 0 {
+			time.Sleep(paneStablePoll)
+		}
+		screen, err := a.Tmux.CapturePaneStyled(tmuxSession)
+		if err != nil {
+			return false
+		}
+		// With the input box showing, "❯ 3. x" would be typed text, not a menu.
+		if _, box := promptBox(screen); box {
+			continue
+		}
+		m := menuCursor.FindAllStringSubmatch(escape.ReplaceAllString(screen, ""), -1)
+		if len(m) > 0 && m[len(m)-1][1] == key && ok(m[len(m)-1][2]) {
+			return true
+		}
+	}
+	return false
 }
