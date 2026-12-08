@@ -56,7 +56,10 @@ func chatApp(t *testing.T, agent string) (*App, *fakeTmuxRunner, string) {
 	return a, tm, id
 }
 
-const captureStyled = "capture-pane -p -e -t =moomux-chat:^"
+const (
+	captureStyled = "capture-pane -p -e -t =moomux-chat:^"
+	paneCommand   = "display-message -p -t =moomux-chat:^ #{pane_current_command}"
+)
 
 func TestSendPromptPastesAndSubmits(t *testing.T) {
 	a, tm, id := chatApp(t, "")
@@ -81,16 +84,18 @@ func TestSendPromptPastesAndSubmits(t *testing.T) {
 
 func TestSendPromptRefuses(t *testing.T) {
 	for _, tc := range []struct {
-		name, agent, screen, prompt, want string
+		name, agent, running, screen, prompt, want string
 	}{
-		{"a menu is open", "", screenAsk, "hi", "menu"},
-		{"the prompt holds typed text", "", screenTyped, "hi", "typed"},
-		{"another agent", "codex", screenIdle, "hi", "Claude"},
-		{"nothing to send", "", screenIdle, " \n", "nothing"},
+		{"a menu is open", "", "", screenAsk, "hi", "menu"},
+		{"the prompt holds typed text", "", "", screenTyped, "hi", "typed"},
+		{"another agent", "codex", "", screenIdle, "hi", "Claude"},
+		{"another agent replaced Claude in the pane", "", "opencode", screenIdle, "hi", "opencode is running"},
+		{"nothing to send", "", "", screenIdle, " \n", "nothing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tm, id := chatApp(t, tc.agent)
 			tm.out[captureStyled] = tc.screen
+			tm.out[paneCommand] = tc.running
 			err := a.SendPrompt(id, tc.prompt)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
@@ -101,6 +106,17 @@ func TestSendPromptRefuses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Claude run in the pane of a session started with another agent: the chat
+// shows its conversation, so it sends to it too.
+func TestSendPromptToClaudeStartedInAnotherAgentsSession(t *testing.T) {
+	a, tm, id := chatApp(t, "opencode")
+	tm.out[paneCommand] = "2.1.339"
+	tm.seq = map[string][]string{captureStyled: {screenIdle, strings.Replace(screenIdle, "❯ ", "❯ hi", 1), screenIdle}}
+	if err := a.SendPrompt(id, "hi"); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -103,10 +103,48 @@ func TestConversationUnknownSession(t *testing.T) {
 	conversationRefused(t, nil, "unknown session")
 }
 
-func TestConversationNotClaude(t *testing.T) {
-	claudeWorktree(t)
-	conversationRefused(t, []session.Session{{ID: "moomux:a", Agent: "codex", WorktreePath: "/work/moomux-a"}},
-		"chat works with claude sessions only, for now")
+// Alan's report: a session started with OpenCode, then claude run in its
+// pane. The chat follows the Claude that is there now, not the agent the
+// session was started with.
+func TestConversationClaudeStartedInAnotherAgentsSession(t *testing.T) {
+	wt := claudeWorktree(t) // Claude recorded "moomux-a:@1.%1"
+	b := &fakeBackend{
+		sessions: []session.Session{{ID: "moomux:a", Agent: "opencode", WorktreePath: wt, TmuxSession: "moomux-a"}},
+		running:  func(string) string { return "claude" },
+	}
+	c, _ := start(t, b, &config.Config{}, nil)
+	_, r := openConversation(t, c, "moomux:a")
+	var ok response
+	readLine(t, r, &ok)
+	if !ok.Result.OK || ok.Err != "" {
+		t.Fatalf("first line = %+v, want ok", ok)
+	}
+	var f chat.Frame
+	readLine(t, r, &f)
+	if !f.Reset || len(f.Items) != 1 || f.Items[0].Text != "hi" {
+		t.Fatalf("frame = %+v, want the Claude conversation", f)
+	}
+}
+
+// The reverse: Claude quit and another agent runs in its pane. Even a
+// record it left behind (a crash leaves one) must not be shown as this
+// session's chat.
+func TestConversationAnotherAgentReplacedClaude(t *testing.T) {
+	wt := claudeWorktree(t)
+	for _, agent := range []string{"opencode", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			c, _ := start(t, &fakeBackend{
+				sessions: []session.Session{{ID: "moomux:a", Agent: "claude", WorktreePath: wt, TmuxSession: "moomux-a"}},
+				running:  func(string) string { return agent },
+			}, &config.Config{}, nil)
+			_, r := openConversation(t, c, "moomux:a")
+			var res response
+			readLine(t, r, &res)
+			if want := agent + " is running in this session; chat works with claude sessions only, for now"; res.Err != want {
+				t.Fatalf("answer = %+v, want err %q", res, want)
+			}
+		})
+	}
 }
 
 // A renamed session's Claude still records the old tmux name; its pane,

@@ -3,6 +3,7 @@ package chat
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -18,6 +19,12 @@ var (
 	resolveEvery = 2 * time.Second
 )
 
+// ErrNotClaude, wrapped, is resolve's answer when another agent runs in the
+// session now. Other resolve errors keep the current transcript; this one
+// ends Follow, so the Claude conversation that agent replaced is not left
+// on screen.
+var ErrNotClaude = errors.New("chat works with claude sessions only, for now")
+
 // Frame is one line of the Conversation stream. Frames are appends, not
 // absolute state: a transcript reaches 24 MB, too much to resend on every
 // change. Reset says Items replaces what the client holds rather than
@@ -32,10 +39,12 @@ type Frame struct {
 // the newest backlog items, then each batch of complete lines Claude
 // appends. A half-written line is left until its newline arrives. A file
 // that shrank, or a new path from resolve, is sent again as a reset; a
-// resolve error keeps the current path. A path that does not exist yet is
-// an empty transcript until it does: a fresh Claude writes its file only
-// with the first prompt. Follow returns resolve's first
-// error before any emit, a read error, emit's error, or ctx.Err().
+// resolve error keeps the current path, except ErrNotClaude, which clears
+// the client's list with an empty reset and ends the stream. A path that
+// does not exist yet is an empty transcript until it does: a fresh Claude
+// writes its file only with the first prompt. Follow returns resolve's
+// first error before any emit, a later ErrNotClaude, a read error, emit's
+// error, or ctx.Err().
 func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame) error) error {
 	path, err := resolve()
 	if err != nil {
@@ -62,7 +71,14 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-again.C:
-			if p, err := resolve(); err == nil && p != path {
+			p, err := resolve()
+			if errors.Is(err, ErrNotClaude) {
+				if err := emit(Frame{Reset: true, Items: []Item{}}); err != nil {
+					return err
+				}
+				return err
+			}
+			if err == nil && p != path {
 				if err := open(p); err != nil {
 					return err
 				}

@@ -3,6 +3,7 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -18,6 +19,12 @@ import (
 // error line and the connection closes. The client writes nothing after its
 // request, so r reaching EOF or an error is the hang-up. See
 // docs/wire-protocol.md, "Conversation".
+//
+// It follows the agent running in the session's pane now, not the one the
+// session was started with: quit OpenCode and run claude in its pane, and
+// the chat is Claude's; quit Claude and run another agent, and the stream
+// ends (chat.ErrNotClaude). Claude's own record naming the pane is what
+// finds its conversation, whatever the session's agent.
 func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 	enc := json.NewEncoder(c)
 	// Transcripts are full of code and HTML: escaping <, > and & would
@@ -31,10 +38,6 @@ func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 		return
 	}
 	sess := sessions[i]
-	if sess.AgentName() != "claude" {
-		fail("chat works with claude sessions only, for now")
-		return
-	}
 	var pinned string
 	if ref := sess.Conversation; ref != nil && ref.Agent == "claude" {
 		pinned = ref.ID
@@ -48,6 +51,12 @@ func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 	opened := false
 	err := chat.Follow(ctx,
 		func() (string, error) {
+			if s.RunningAgent != nil {
+				// A record a crashed Claude left behind still names the pane.
+				if agent := s.RunningAgent(sess.TmuxSession); agent != "" && agent != "claude" {
+					return "", fmt.Errorf("%s is running in this session; %w", agent, chat.ErrNotClaude)
+				}
+			}
 			var panes []string
 			if s.Panes != nil {
 				// A parked session has none; the recorded name still counts.

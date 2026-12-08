@@ -240,3 +240,40 @@ func TestFollowReturnsEmitError(t *testing.T) {
 		t.Fatalf("Follow = %v, want %v", err, want)
 	}
 }
+
+// Quit Claude and start another agent in its pane: the chat must not keep
+// showing the conversation that agent replaced. Follow clears it with an
+// empty reset and ends, so the client reconnects and hears why.
+func TestFollowEndsWhenClaudeIsReplaced(t *testing.T) {
+	fastPolls(t)
+	path := filepath.Join(t.TempDir(), "c1.jsonl")
+	appendFile(t, path, say(t, "u1", "hi"))
+	var replaced atomic.Bool
+	gone := fmt.Errorf("opencode is running in this session; %w", ErrNotClaude)
+	resolve := func() (string, error) {
+		if replaced.Load() {
+			return "", gone
+		}
+		return path, nil
+	}
+	frames := make(chan Frame, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(context.Background(), resolve, func(f Frame) error { frames <- f; return nil })
+	}()
+	if f := next(t, frames); ids(f) != "u1:0" {
+		t.Fatalf("first frame = %+v, want u1", f)
+	}
+	replaced.Store(true)
+	if f := next(t, frames); !f.Reset || f.Items == nil || len(f.Items) != 0 {
+		t.Fatalf("frame = %+v, want an empty reset", f)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNotClaude) {
+			t.Fatalf("Follow returned %v, want ErrNotClaude", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Follow kept streaming after Claude was replaced")
+	}
+}
