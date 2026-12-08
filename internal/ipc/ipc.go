@@ -92,10 +92,14 @@ type Args struct {
 	PR      string `json:"pr,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
 	// Keys is SendKeys': tmux key names a Claude Code menu takes.
-	Keys       []string `json:"keys,omitempty"`
-	Theme      string   `json:"theme,omitempty"`
-	Appearance string   `json:"appearance,omitempty"`
-	Delta      int      `json:"delta,omitempty"`
+	Keys []string `json:"keys,omitempty"`
+	// Key and Text are SendText's: the menu option that takes typed text,
+	// and the answer typed there.
+	Key        string `json:"key,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Theme      string `json:"theme,omitempty"`
+	Appearance string `json:"appearance,omitempty"`
+	Delta      int    `json:"delta,omitempty"`
 	// Cols and Rows are Attach's initial pty size, and ResizeAttach's new
 	// one. Zero means "the client didn't say", which reads as 80x24 — see
 	// winsize.

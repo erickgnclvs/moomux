@@ -567,6 +567,14 @@ func (c *Client) CapturePaneStyled(name string) (string, error) {
 }
 
 // SendKeys presses keys, tmux key names, in session's agent pane.
+// TypeText types one line of text into session's active pane as keystrokes,
+// for a field that takes typing but no paste, such as a Claude Code menu
+// option's own text field. -- keeps text that starts with "-" as text.
+func (c *Client) TypeText(session, text string) error {
+	_, err := c.runAgentPane(session, "send-keys", "-t", agentTarget, "-l", "--", text)
+	return err
+}
+
 func (c *Client) SendKeys(session string, keys ...string) error {
 	_, err := c.runAgentPane(session, append([]string{"send-keys", "-t", agentTarget}, keys...)...)
 	return err
