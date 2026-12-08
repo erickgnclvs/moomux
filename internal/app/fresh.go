@@ -175,9 +175,8 @@ func (a *App) boundConversationCommand(s session.Session, ref conversation.Refer
 }
 
 func (a *App) conversationCommand(s session.Session) (string, error) {
-	cmd := buildAgentCmd(s.AgentName(), s.Dangerous, "", "", "")
 	if s.Conversation == nil {
-		return cmd, nil
+		return a.reviveCommand(s), nil
 	}
 	if s.Conversation.Agent != s.AgentName() {
 		return "", fmt.Errorf("stored conversation belongs to a different agent; use Start fresh")
@@ -199,6 +198,42 @@ func (a *App) conversationCommand(s session.Session) (string, error) {
 		}
 	}
 	return a.boundConversationCommand(s, ref)
+}
+
+// reviveCommand relaunches the agent of a session with no Start-fresh
+// identity in the conversation it last had, when that one can be told apart
+// from a neighbour's; otherwise it starts fresh, as a new session does.
+// Claude resumes the ID it was last seen with, which holds in a shared
+// folder too. With none, an agent's own "latest in this folder" is used only
+// in the session's own worktree.
+func (a *App) reviveCommand(s session.Session) string {
+	cwd := s.WorktreePath
+	cmd := buildAgentCmd(s.AgentName(), s.Dangerous, "", "", "")
+	if s.AgentName() == "claude" && s.ClaudeSessionID != "" {
+		// An ID never saved (a /clear with no prompt yet) has nothing to resume.
+		if saved, _ := conversation.ClaudeSaved(cwd, s.ClaudeSessionID); saved {
+			return cmd + " --resume " + shellQuote(s.ClaudeSessionID)
+		}
+	}
+	if proj, ok := a.project(s.Project); !ok || !proj.UsesWorktree() {
+		return cmd
+	}
+	switch s.AgentName() {
+	case "claude":
+		if ok, _ := conversation.HasHistory("claude", cwd); ok {
+			return cmd + " --continue"
+		}
+	case "codex":
+		if ok, _ := conversation.HasHistory("codex", cwd); ok {
+			// codex resume filters --last to cwd itself (--all would not).
+			return strings.Replace(cmd, "codex", "codex resume --last", 1)
+		}
+	case "opencode":
+		if id := conversation.LatestOpenCode(cwd); id != "" {
+			return cmd + " --session " + shellQuote(id)
+		}
+	}
+	return cmd
 }
 
 func conversationLaunchCommand(s session.Session, ref conversation.Reference) (string, error) {

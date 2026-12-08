@@ -43,6 +43,10 @@ type Session struct {
 
 	// Identity established by StartFresh; nil preserves legacy launch behavior.
 	Conversation *conversation.Reference `json:"conversation,omitempty"`
+	// ClaudeSessionID is the conversation this session's Claude last had
+	// open, copied from Claude's own process record while it runs (Claude
+	// deletes that record on exit), so a revive can resume it by ID.
+	ClaudeSessionID string `json:"claude_session_id,omitempty"`
 }
 
 // CreateRequest is everything one "new session" action carries.

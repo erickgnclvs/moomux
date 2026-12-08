@@ -26,6 +26,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/claudehook"
 	"github.com/erickgnclvs/moomux/internal/codexhook"
 	"github.com/erickgnclvs/moomux/internal/config"
+	"github.com/erickgnclvs/moomux/internal/conversation"
 	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/layout"
 	"github.com/erickgnclvs/moomux/internal/opencode"
@@ -2257,6 +2258,7 @@ func (a *App) SetSessionAgent(id, agent string, dangerous bool) (session.Session
 	s, err := a.Store.Update(id, func(s *session.Session) {
 		if s.AgentName() != agent {
 			s.Conversation = nil
+			s.ClaudeSessionID = ""
 		}
 		s.Agent = agent
 		s.Dangerous = dangerous
@@ -2471,11 +2473,13 @@ func (a *App) TmuxStates() map[string]watcher.State {
 		return nil
 	}
 	states := make(map[string]watcher.State, len(live))
+	claude := conversation.ClaudeRunning()
 	for _, s := range a.Store.All() {
 		status, ok := live[s.TmuxSession]
 		if !ok {
 			continue
 		}
+		a.rememberClaudeSession(s, claude)
 		state := watcher.Unknown
 		if tmux.ReportsTerminalState(s.AgentName()) {
 			switch status {
@@ -2494,6 +2498,32 @@ func (a *App) TmuxStates() map[string]watcher.State {
 		states[s.ID] = state
 	}
 	return states
+}
+
+// rememberClaudeSession stores the conversation s's Claude has open while it
+// runs, so a revive resumes it after the process (and its record) is gone.
+// It rides TmuxStates' poll: that is the core's one per-tick pass over the
+// live sessions. A record counts when it names s's tmux session and its
+// worktree; another Claude in another of its panes runs somewhere else.
+// ponytail: matched by tmux session name, which a live rename leaves stale
+// in Claude's record until it restarts; match pane ids too if that bites.
+func (a *App) rememberClaudeSession(s session.Session, running []conversation.ClaudeRecord) {
+	if s.AgentName() != "claude" {
+		return
+	}
+	id, newest := "", int64(-1)
+	for _, r := range running {
+		name, _, _ := strings.Cut(r.Tmux, ":")
+		if name == s.TmuxSession && r.UpdatedAt > newest && samePath(r.CWD, s.WorktreePath) {
+			id, newest = r.SessionID, r.UpdatedAt
+		}
+	}
+	if id == "" || id == s.ClaudeSessionID {
+		return
+	}
+	if _, err := a.Store.Update(s.ID, func(r *session.Session) { r.ClaudeSessionID = id }); err != nil {
+		slog.Warn("store claude session id failed", "id", s.ID, "err", err)
+	}
 }
 
 // KillTmux kills the tmux session but keeps the moomux session entry (and
