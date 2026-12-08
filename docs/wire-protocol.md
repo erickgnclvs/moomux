@@ -571,6 +571,10 @@ launch options use defaults; session records do not store model, thinking or
 OpenCode primary-agent selections. OpenCode requires v2's create-or-resume
 session flag; a v1 installation gets an upgrade error before any mutation.
 
+`session.claude_session_id` is core-owned too: the conversation a session's
+Claude last had open, copied from Claude's own `sessions/<pid>.json` while it
+runs, so recreating a dead tmux session resumes it (`claude --resume`).
+
 The optional `session.conversation` object is core-owned resume state; clients
 do not interpret or write it. It identifies the new conversation rather than
 using an agent's “continue latest” option. For Codex and Antigravity, which

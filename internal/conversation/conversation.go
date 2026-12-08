@@ -1,5 +1,7 @@
 // Package conversation identifies agent conversations without ever selecting
-// an older conversation by "latest" or by modification time.
+// an older conversation by "latest" or by modification time, except for
+// HasHistory and LatestOpenCode, which serve a revive in a session's own
+// worktree, where the latest conversation is the session's.
 package conversation
 
 import (
@@ -89,7 +91,8 @@ func Resolve(r Reference, cwd string) (Reference, error) {
 }
 
 // ClaudeSaved distinguishes a preassigned but still empty conversation from
-// one that can be resumed. Never fall back to --continue.
+// one that can be resumed. A pinned (Start fresh) ID never falls back to
+// --continue.
 func ClaudeSaved(cwd, id string) (bool, error) {
 	root, err := claudeDir()
 	if err != nil {
@@ -135,20 +138,8 @@ func ClaudeTranscript(cwd, tmuxSession string, panes []string, pinnedID string) 
 	paths := cwdPaths(cwd)
 	// rank: 1 is this session's (by name or pane), 0 names none; newest is within rank.
 	id, rank, newest, liveCWD := pinnedID, -1, int64(-1), ""
-	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*.json"))
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		var live struct {
-			CWD       string `json:"cwd"`
-			SessionID string `json:"sessionId"`
-			UpdatedAt int64  `json:"updatedAt"`
-			Tmux      string `json:"tmux"`
-		}
-		// Half-written (Claude mid-save) or foreign files are skipped.
-		if json.Unmarshal(data, &live) != nil || live.SessionID == "" || !slices.Contains(paths, filepath.Clean(live.CWD)) {
+	for _, live := range ClaudeRunning() {
+		if !slices.Contains(paths, filepath.Clean(live.CWD)) {
 			continue
 		}
 		r := 0
@@ -180,6 +171,85 @@ func ClaudeTranscript(cwd, tmuxSession string, panes []string, pinnedID string) 
 		}
 	}
 	return "", errors.New("no claude conversation found for this session")
+}
+
+// ClaudeRecord is a running Claude's own record of the conversation it has
+// open (sessions/<pid>.json). It follows /clear, and Claude deletes it on exit.
+type ClaudeRecord struct {
+	CWD       string `json:"cwd"`
+	SessionID string `json:"sessionId"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Tmux      string `json:"tmux"` // "<session>:@<window>.%<pane>", recorded once at startup
+}
+
+// ClaudeRunning lists the records of every running Claude.
+func ClaudeRunning() []ClaudeRecord {
+	root, err := claudeDir()
+	if err != nil {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*.json"))
+	var out []ClaudeRecord
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		var r ClaudeRecord
+		// Half-written (Claude mid-save) or foreign files are skipped.
+		if err != nil || json.Unmarshal(data, &r) != nil || r.SessionID == "" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// HasHistory reports whether agent recorded any conversation in cwd, which
+// is what an agent's own "continue the latest here" option picks from. That
+// latest is the session's own only when cwd is its own worktree: in a shared
+// folder it may be a neighbour's.
+func HasHistory(agent, cwd string) (bool, error) {
+	if agent != "claude" {
+		ids, err := history(agent, cwd)
+		return len(ids) > 0, err
+	}
+	root, err := claudeDir()
+	if err != nil {
+		return false, err
+	}
+	for _, p := range cwdPaths(cwd) {
+		entries, _ := os.ReadDir(filepath.Join(root, "projects", prompt.EncodeCwd(p)))
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".jsonl") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// LatestOpenCode returns the newest top-level OpenCode session in cwd, or
+// "". OpenCode's own --continue picks per project, and every worktree of a
+// repo is one project to it, so a sibling worktree's session could win.
+func LatestOpenCode(cwd string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	db := prompt.OpenCodeDB(home)
+	if _, err := os.Stat(db); err != nil {
+		return "" // sqlite3 would create an empty database here
+	}
+	var dirs []string
+	for _, p := range cwdPaths(cwd) {
+		dirs = append(dirs, quote(p))
+	}
+	where := " WHERE directory IN (" + strings.Join(dirs, ",") + ") AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1"
+	// v2 first; a table or column this install lacks fails that query only.
+	for _, table := range []string{"session_v2", "session"} {
+		if ids, err := queryIDs(db, "SELECT id FROM "+table+where); err == nil && len(ids) > 0 {
+			return ids[0]
+		}
+	}
+	return ""
 }
 
 func claudeDir() (string, error) {
