@@ -649,15 +649,27 @@ after the model is downloaded takes longer, once.
 ```jsonc
 {"method": "Transcribe", "args": {"data": "GkXfo59ChoEBQveBAULygQRC84EIQoKE..."}}
 {"result": {"text": "Hey, can you take a look at the session list?"}}
-// whisper-cli, ffmpeg or the model missing: show the setup note
-{"err": "Transcribe: voice input isn't set up on the computer running moomux: whisper-cli is not installed; no model at /Users/me/.local/share/moomux/models/ggml-small.en.bin", "code": "voice_setup"}
+// nothing said (whisper's [BLANK_AUDIO] and the like are dropped): insert nothing
+{"result": {"text": ""}}
+// whisper-cli, ffmpeg or the model missing: show err as the setup note, as-is
+{"err": "Transcribe: voice input isn't set up on the computer running moomux: whisper-cli is not installed; no model at /Users/me/.local/share/moomux/models/ggml-small.en.bin\n\nTo set it up, run this in a terminal on the Mac running moomux:\nbrew install whisper.cpp\nmoomux voice setup\n\nmoomux voice setup downloads the speech model (466 MB) to /Users/me/.local/share/moomux/models/ggml-small.en.bin. Or download it yourself from https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin and save it there.", "code": "voice_setup"}
 // anything else is this clip failing, with no code
 {"err": "Transcribe: could not read the recording: Invalid data found when processing input"}
 ```
 
-`voice_setup` lists everything missing at once, so setting up is one trip. A
-silent clip comes back as whisper's guess (often `you`) rather than an error;
-the person sees it before anything is sent. An older core answers
+`voice_setup`'s err keeps its first line's shape — what is missing, all at
+once, so setting up is one trip — and adds, after a blank line, the steps
+that fix it on the core's OS: `brew` on macOS, `apt` on Linux, and the same
+in its WSL terminal on Windows, where moomux runs inside WSL2. The core
+words them, so a client shows the whole err as-is, newlines included, rather
+than install commands of its own (a Mac-only `brew` line is wrong for a
+Linux core). The steps name `moomux voice setup`, which downloads the model
+and checks the rest. A core from before them sends the first line alone.
+
+A clip with nothing said answers `text: ""`: whisper's notes on what isn't
+speech — `[BLANK_AUDIO]`, `[MUSIC PLAYING]`, `(crickets chirping)` — are
+dropped, and a client inserts nothing. Digital silence still comes back as
+whisper's `you`, but a real mic never records that. An older core answers
 `unknown method "Transcribe"`.
 
 `ResolveFile` takes the same `id` and `path` and answers only `path`: the file

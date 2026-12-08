@@ -72,7 +72,8 @@ func TestAudioNamesEverythingThatIsNotSetUp(t *testing.T) {
 	if !errors.Is(err, ErrNotSetUp) {
 		t.Fatalf("err = %v, want ErrNotSetUp", err)
 	}
-	for _, want := range []string{"whisper-cli is not installed", "ffmpeg is not installed", missing} {
+	// Then how to fix it on this OS: steps has the per-OS wording.
+	for _, want := range []string{"whisper-cli is not installed", "ffmpeg is not installed", missing, "\n\nTo set it up, run this", "install whisper.cpp ffmpeg\nmoomux voice setup"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %q, missing %q", err, want)
 		}
@@ -114,5 +115,67 @@ exit 3
 				t.Fatalf("err = %q carries whisper-cli's usage text", err)
 			}
 		})
+	}
+}
+
+func TestAudioDropsWhatIsNotSpeech(t *testing.T) {
+	// Real whisper-cli 1.9.6 output with ggml-small.en.bin, for a mic held
+	// in silence (room noise), music, beeping and loud noise, then the
+	// spellings of the same notes seen in other whisper output.
+	for _, tc := range []struct{ said, want string }{
+		{"\n [BLANK_AUDIO]\n", ""},
+		{"\n (crickets chirping) [BLANK_AUDIO]\n", ""},
+		{"\n [MUSIC PLAYING]\n", ""},
+		{"\n (electronic beeping)\n", ""},
+		{"\n (waves crashing)\n", ""},
+		{"\n Can you take a look at the session list? [BLANK_AUDIO]\n", "Can you take a look at the session list?"},
+		{" [ Silence ]", ""},
+		{" (silence)", ""},
+		{" [Music]\n ♪ ♪", ""},
+		{" [inaudible] .", ""},
+		{" [blank_audio]\n Ship it.\n", "Ship it."},
+		// Digital silence: kept, since a person can say it.
+		{"\n you\n", "you"},
+	} {
+		tools(t, map[string]string{"ffmpeg": fakeFfmpeg, "whisper-cli": `#!/bin/sh
+printf '%s' "$WHISPER_SAYS"
+`})
+		t.Setenv("WHISPER_SAYS", tc.said)
+		got, err := Audio(context.Background(), model(t), []byte("AUDIO"))
+		if err != nil || got != tc.want {
+			t.Errorf("whisper said %q: Audio = %q, %v; want %q", tc.said, got, err, tc.want)
+		}
+	}
+}
+
+func TestStepsSayHowToSetUpOnEachOS(t *testing.T) {
+	const m = "/home/moo/.local/share/moomux/models/ggml-small.en.bin"
+	all := []string{"whisper.cpp", "ffmpeg"}
+	for _, tc := range []struct {
+		platform string
+		pkgs     []string
+		noModel  bool
+		want     []string
+		not      []string
+	}{
+		{"darwin", all, true, []string{"on the Mac running moomux", "\nbrew install whisper.cpp ffmpeg\nmoomux voice setup\n", m, ModelURL}, []string{"apt", "WSL"}},
+		{"linux", all, true, []string{"\nsudo apt install whisper.cpp ffmpeg\nmoomux voice setup\n", "Ubuntu 26.04", ModelURL}, []string{"brew", "WSL"}},
+		{"wsl", all, false, []string{"Ubuntu (WSL) terminal", "\nsudo apt install whisper.cpp ffmpeg\n", "inside WSL", "Ubuntu 26.04"}, []string{"moomux voice setup", ModelURL}},
+		// ffmpeg is in every Ubuntu: no build note for it alone.
+		{"linux", []string{"ffmpeg"}, false, []string{"\nsudo apt install ffmpeg"}, []string{"26.04", "whisper.cpp"}},
+		// Only the model: no install line at all.
+		{"darwin", nil, true, []string{"running moomux:\nmoomux voice setup\n"}, []string{"brew"}},
+	} {
+		got := steps(tc.platform, tc.pkgs, tc.noModel, m)
+		for _, w := range tc.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("steps(%s, %v, %v) = %q, missing %q", tc.platform, tc.pkgs, tc.noModel, got, w)
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(got, n) {
+				t.Errorf("steps(%s, %v, %v) = %q, should not say %q", tc.platform, tc.pkgs, tc.noModel, got, n)
+			}
+		}
 	}
 }

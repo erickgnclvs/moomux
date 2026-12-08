@@ -105,6 +105,10 @@ Usage:
                      tailnet_listen if it isn't. 'moomux pair -h'.
   moomux ui ...     Run the TUI against a 'moomux serve' on a specific
                      socket. Run 'moomux ui -h' for its flags.
+  moomux voice setup
+                     Download the speech model for the chat view's mic
+                     button, and say how to install whisper.cpp and ffmpeg
+                     on this computer if they're missing.
   moomux check-tmux Check the running tmux server's recommended settings.
   moomux --version  Print the version.
   moomux --help     Show this message.`)
@@ -129,6 +133,15 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "hook" {
 		if err := runHook(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "voice" {
+		// Before checkDeps: setting up voice input needs no tmux or git.
+		if err := runVoice(os.Args[2:]); err != nil {
+			// Unprefixed, like pair: the setup steps are for the user.
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
