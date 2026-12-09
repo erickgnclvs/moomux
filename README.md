@@ -137,6 +137,17 @@ pairing a second phone, changes nothing. To close it again, remove
 `tailnet_listen` from `~/.config/moomux/config.toml` and
 `brew services restart moomux`.
 
+If the computer also runs another VPN, such as a work VPN, Tailscale's DNS can
+clash with it, and names stop resolving. Stop Tailscale from taking over DNS:
+
+```bash
+sudo tailscale set --accept-dns=false   # Linux and WSL
+tailscale set --accept-dns=false        # macOS
+```
+
+Tailscale names (MagicDNS) then don't resolve on that computer, so use
+Tailscale IPs from it. Other devices still reach it by its Tailscale name.
+
 ### Voice input
 
 The chat view's mic button turns speech into text in the message box, on the
