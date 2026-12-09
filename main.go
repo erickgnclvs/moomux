@@ -87,10 +87,11 @@ Usage:
                      'x' in the TUI). Parking the session you're in takes
                      --self, which backs the /kill slash command inside
                      Claude Code. Run 'moomux park -h' for its usage.
-  moomux reopen ... Reopen a parked session by name: new tmux session and
-                     terminal tab in its worktree, agent resumed on its last
-                     conversation (same as Enter in the TUI). -prompt types
-                     a message once the agent is ready. 'moomux reopen -h'.
+  moomux reopen ... Reopen a parked session by name: new tmux session in its
+                     worktree, agent resumed on its last conversation (the
+                     TUI's revive; opens no terminal, like spawn). -prompt
+                     types a message once the agent is ready.
+                     'moomux reopen -h'.
   moomux reseed     Re-run the worktree-create userscripts for the session
                      whose worktree you're currently in, with MOOMUX_FORCE=1
                      so they redo setup they'd otherwise skip as already
@@ -831,10 +832,12 @@ func sessionByName(all []session.Session, name string) (session.Session, error) 
 
 const reopenUsage = `Usage: moomux reopen [-prompt <text>] <session>
 
-Reopen a parked session: start its tmux session again in the same worktree,
-open a terminal tab on it, and resume the agent's last conversation (same as
-Enter on a parked session in the TUI). <session> is a session name, its
-project:name ID, or its tmux session name. Flags go before the name.
+Reopen a parked session: start its tmux session again in the same worktree
+and resume the agent's last conversation, the same revive as Enter on a
+parked session in the TUI. Like spawn, it opens no terminal window: the
+session shows as live in moomux's front ends, ready to attach. <session> is
+a session name, its project:name ID, or its tmux session name. Flags go
+before the name.
 
 `
 
@@ -882,11 +885,13 @@ func reopenTarget(a *app.App, name string) (session.Session, error) {
 	return session.Session{}, fmt.Errorf("%w; parked sessions:\n%s", err, strings.Join(parked, "\n"))
 }
 
-// runReopen implements `moomux reopen`. It makes the TUI's own call
-// (terminalBackend.OpenSession: App.EnsureTmux, whose conversationCommand
-// resumes the agent, then a terminal tab), in-process like `moomux park`;
+// runReopen implements `moomux reopen` with the TUI's revive, App.EnsureTmux
+// (its conversationCommand resumes the agent), in-process like `moomux park`;
 // App's lifecycle lock is cross-process, so a running `moomux serve` stays
-// consistent and picks the session up on its next poll.
+// consistent and picks the session up on its next poll. No terminal: an
+// agent's pane names whatever emulator it was started from, not the front
+// end the user is in (the desktop app attaches on its own), so like spawn it
+// leaves attaching to them.
 func runReopen(name, prompt string) error {
 	a, err := newApp()
 	if err != nil {
@@ -896,7 +901,7 @@ func runReopen(name, prompt string) error {
 	if err != nil {
 		return fmt.Errorf("reopen: %w", err)
 	}
-	hint, err := newTerminalBackend(a).OpenSession(s.ID)
+	hint, err := a.EnsureTmux(s.ID)
 	if err != nil {
 		return fmt.Errorf("reopen: %w", err)
 	}
