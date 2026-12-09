@@ -88,6 +88,9 @@ type entry struct {
 		// Content is a string or an array of blocks.
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	// PromptSource is "system" on a prompt Claude Code sent on its own:
+	// another session's message, a scheduled wakeup, an idle notice.
+	PromptSource string `json:"promptSource"`
 	// ToolUseResult is Claude Code's own record of a tool's result: an
 	// object, or a string when the tool failed.
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
@@ -114,9 +117,9 @@ type block struct {
 }
 
 // Parse turns one transcript line into its items. A queued_command
-// attachment reads as a user message. Any other line that is not a user or
-// assistant message, is meta or a sidechain, or does not decode gives none:
-// the caller skips it.
+// attachment reads as a user message, and a meta prompt Claude Code sent on
+// its own as a note. Any other line that is not a user or assistant message,
+// is meta or a sidechain, or does not decode gives none: the caller skips it.
 func Parse(line []byte) []Item {
 	var e entry
 	if json.Unmarshal(line, &e) != nil {
@@ -125,7 +128,10 @@ func Parse(line []byte) []Item {
 	if e.Type == "attachment" && e.Attachment.Type == "queued_command" && !e.Attachment.IsMeta {
 		e.Type, e.Message.Content = "user", e.Attachment.Prompt
 	}
-	if (e.Type != "user" && e.Type != "assistant") || e.IsMeta || e.IsSidechain {
+	// A prompt Claude Code sent on its own is meta but starts a turn: a client
+	// that can't see it reads the reply before it as narration of the work after.
+	sent := e.Type == "user" && e.IsMeta && e.PromptSource == "system"
+	if (e.Type != "user" && e.Type != "assistant") || (e.IsMeta && !sent) || e.IsSidechain {
 		return nil
 	}
 	var items []Item
@@ -146,6 +152,8 @@ func Parse(line []byte) []Item {
 			// Harness output Claude Code files under the user's name: a
 			// slash command, a background task finishing, shell output.
 			it.Kind, it.Summary = "note", m[1]
+		} else if sent {
+			it.Kind, it.Summary = "note", "prompt"
 		}
 		add(i, it)
 	}
