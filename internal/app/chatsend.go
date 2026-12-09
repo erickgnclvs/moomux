@@ -171,6 +171,45 @@ func (a *App) SendKeys(id string, keys []string) error {
 	return a.Tmux.SendKeys(s.TmuxSession, keys...)
 }
 
+// Interrupt stops Claude's turn: it presses Escape once in the session's
+// Claude Code pane, as the terminal's "esc to interrupt" does. It presses
+// nothing unless Claude is working: at an idle prompt a second Escape opens
+// Claude Code's rewind list, and in a menu Escape is SendKeys' answer.
+func (a *App) Interrupt(id string) error {
+	s, err := a.chatSession(id)
+	if err != nil {
+		return err
+	}
+	screen, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
+	if err != nil {
+		return err
+	}
+	if !working(screen) {
+		return errors.New("nothing to stop: Claude isn't working")
+	}
+	return a.Tmux.SendKeys(s.TmuxSession, "Escape")
+}
+
+// working reports whether Claude Code is mid-turn: its footer, below the
+// input box, offers "esc to interrupt" then. Only the footer counts; the
+// transcript above the box can quote the words.
+func working(screen string) bool {
+	if _, ok := promptBox(screen); !ok {
+		return false
+	}
+	lines := strings.Split(escape.ReplaceAllString(screen, ""), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "─") {
+			return false
+		}
+		if strings.Contains(l, "esc to interrupt") {
+			return true
+		}
+	}
+	return false
+}
+
 // SendText types text into the menu option key names, the one that takes
 // typed text, and presses Enter, as answering in the terminal would. The
 // chat first moves Claude Code's cursor onto that option with SendKeys:

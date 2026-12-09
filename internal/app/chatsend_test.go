@@ -268,3 +268,52 @@ func TestSendTextNeverPressesEnterIntoAnotherMenu(t *testing.T) {
 		t.Fatalf("pressed Enter into the menu: %q", tm.calls)
 	}
 }
+
+// Claude Code mid-turn: its footer offers "esc to interrupt".
+var screenWorking = strings.Replace(screenIdle, "(shift+tab to cycle)", "(shift+tab to cycle) · esc to interrupt", 1)
+
+func TestInterruptPressesEscapeOnce(t *testing.T) {
+	for _, screen := range []string{screenWorking, strings.Replace(screenWorking, "❯ ", "❯ next", 1)} {
+		a, tm, id := chatApp(t, "")
+		tm.out[captureStyled] = screen
+		if err := a.Interrupt(id); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range tm.calls {
+			if c[0] == "send-keys" {
+				got = append(got, strings.Join(c, " "))
+			}
+		}
+		if len(got) != 1 || got[0] != "send-keys -t =moomux-chat:^ Escape" {
+			t.Fatalf("send-keys = %q, want one Escape", got)
+		}
+	}
+}
+
+// Escape goes only to a working Claude: at an idle prompt a second one
+// opens Claude Code's rewind list, and in a menu it is SendKeys' answer.
+func TestInterruptRefusesUnlessWorking(t *testing.T) {
+	for _, tc := range []struct {
+		name, agent, screen, want string
+	}{
+		{"idle", "", screenIdle, "isn't working"},
+		{"the transcript quotes the footer", "", strings.Replace(screenIdle, "⏺ Green.", "⏺ It says esc to interrupt.", 1), "isn't working"},
+		{"a menu is open", "", screenPerm, "isn't working"},
+		{"another agent", "codex", screenWorking, "Claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tm, id := chatApp(t, tc.agent)
+			tm.out[captureStyled] = tc.screen
+			err := a.Interrupt(id)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
+			}
+			for _, c := range tm.calls {
+				if c[0] == "send-keys" {
+					t.Fatalf("pressed keys: %q", c)
+				}
+			}
+		})
+	}
+}

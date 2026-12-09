@@ -560,7 +560,7 @@ on the connected core. Omit `args` (or send `{}`).
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
-`SendPrompt`, `SendKeys`, `SendText` (see their section below).
+`SendPrompt`, `SendKeys`, `SendText`, `Interrupt` (see their section below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -1066,12 +1066,13 @@ its request; the core reads the connection only to notice it close, and then
 stops polling. As with `Watch`, each write has a deadline, so a client that
 stops reading is dropped rather than holding a goroutine forever.
 
-### `SendPrompt`, `SendKeys` and `SendText`: the chat answers into the same pane
+### `SendPrompt`, `SendKeys`, `SendText` and `Interrupt`: the chat answers into the same pane
 
 ```jsonc
 {"method": "SendPrompt", "args": {"id": "moomux:a", "prompt": "fix the test"}}
 {"method": "SendKeys", "args": {"id": "moomux:a", "keys": ["2"]}}
 {"method": "SendText", "args": {"id": "moomux:a", "key": "3", "text": "2 days"}}
+{"method": "Interrupt", "args": {"id": "moomux:a"}}
 // each answers
 {"result": {"ok": true}}
 {"err": "a menu is open in the terminal; answer it first"}
@@ -1107,6 +1108,15 @@ multi-select a digit only toggles it). The core types only while the cursor
 is on that option and it is still empty, and presses Enter only once the
 option shows the text; otherwise it refuses, since the text's digits would
 pick options elsewhere. `text` is one line of at most 1000 characters.
+
+`Interrupt` stops Claude's turn, the chat's Stop button: it presses Escape
+once, as the terminal's "esc to interrupt" does. It presses only while
+Claude Code's footer, below the input box, shows "esc to interrupt";
+otherwise it refuses with `nothing to stop: Claude isn't working` and
+presses nothing, since a second Escape at an idle prompt opens Claude Code's
+rewind list, and in a menu Escape is `SendKeys`' answer. A core older than
+this method answers `unknown method "Interrupt"`, so a client can fall back to
+`SendKeys` there.
 
 ### What terminates a request
 

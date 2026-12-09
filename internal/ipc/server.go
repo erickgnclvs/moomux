@@ -66,13 +66,15 @@ type Server struct {
 	RunningAgent func(tmuxSession string) string
 	// SendPrompt types a message into a Claude session's input box and
 	// submits it; SendKeys presses keys there to answer a menu, and
-	// SendText types the answer into a menu option's own text field. They
-	// are the chat's composer and menu buttons. Optional; without them the
-	// methods answer that this server can't send.
-	// app.App.SendPrompt, SendKeys and SendText satisfy these.
+	// SendText types the answer into a menu option's own text field, and
+	// Interrupt stops Claude's turn. They are the chat's composer, menu and
+	// Stop buttons. Optional; without them the methods answer that this
+	// server can't send.
+	// app.App.SendPrompt, SendKeys, SendText and Interrupt satisfy these.
 	SendPrompt func(id, prompt string) error
 	SendKeys   func(id string, keys []string) error
 	SendText   func(id, key, text string) error
+	Interrupt  func(id string) error
 	// Pair turns the tailnet listener on, if it isn't, and answers what a
 	// phone needs to reach it — Tailnet.Pair, with the config save that
 	// internal/app owns. Served on the unix socket only (see handle).
@@ -868,6 +870,14 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 			return Result{}, errors.New("server cannot send to sessions")
 		}
 		if err := s.SendText(a.ID, a.Key, a.Text); err != nil {
+			return Result{}, err
+		}
+		return Result{OK: true}, nil
+	case "Interrupt":
+		if s.Interrupt == nil {
+			return Result{}, errors.New("server cannot send to sessions")
+		}
+		if err := s.Interrupt(a.ID); err != nil {
 			return Result{}, err
 		}
 		return Result{OK: true}, nil
