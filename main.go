@@ -87,6 +87,11 @@ Usage:
                      'x' in the TUI). Parking the session you're in takes
                      --self, which backs the /kill slash command inside
                      Claude Code. Run 'moomux park -h' for its usage.
+  moomux reopen ... Reopen a parked session by name: new tmux session in its
+                     worktree, agent resumed on its last conversation (the
+                     TUI's revive; opens no terminal, like spawn). -prompt
+                     types a message once the agent is ready.
+                     'moomux reopen -h'.
   moomux reseed     Re-run the worktree-create userscripts for the session
                      whose worktree you're currently in, with MOOMUX_FORCE=1
                      so they redo setup they'd otherwise skip as already
@@ -174,6 +179,21 @@ func main() {
 			os.Exit(2)
 		}
 		if err := runPark(name, self); err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "reopen" {
+		name, prompt, err := parseReopenArgs(os.Args[2:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(2)
+		}
+		if err := runReopen(name, prompt); err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
 			os.Exit(1)
 		}
@@ -772,11 +792,25 @@ func parkTarget(a *app.App, name string, self bool) (session.Session, error) {
 	if self {
 		return currentSession(a)
 	}
+	s, err := sessionByName(a.Store.All(), name)
+	if err != nil {
+		return session.Session{}, err
+	}
+	if own, err := currentSession(a); err == nil && own.ID == s.ID {
+		return session.Session{}, fmt.Errorf("%s is the session this command is running in; pass --self to park it", s.ID)
+	}
+	return s, nil
+}
+
+// sessionByName finds the one session name names: its project:name ID or
+// tmux session name, else its bare name, which must be unique. It reads
+// nothing about the caller ($TMUX, cwd), so it can't pick the caller's own
+// session by accident.
+func sessionByName(all []session.Session, name string) (session.Session, error) {
 	var matches []session.Session
-	for _, s := range a.Store.All() {
+	for _, s := range all {
 		if s.ID == name || s.TmuxSession == name {
-			matches = []session.Session{s}
-			break
+			return s, nil
 		}
 		if s.Name == name {
 			matches = append(matches, s)
@@ -786,6 +820,7 @@ func parkTarget(a *app.App, name string, self bool) (session.Session, error) {
 	case 0:
 		return session.Session{}, fmt.Errorf("no moomux session named %q", name)
 	case 1:
+		return matches[0], nil
 	default:
 		ids := make([]string, len(matches))
 		for i, s := range matches {
@@ -793,11 +828,97 @@ func parkTarget(a *app.App, name string, self bool) (session.Session, error) {
 		}
 		return session.Session{}, fmt.Errorf("%q matches several sessions (%s); use its project:name ID", name, strings.Join(ids, ", "))
 	}
-	s := matches[0]
-	if own, err := currentSession(a); err == nil && own.ID == s.ID {
-		return session.Session{}, fmt.Errorf("%s is the session this command is running in; pass --self to park it", s.ID)
+}
+
+const reopenUsage = `Usage: moomux reopen [-prompt <text>] <session>
+
+Reopen a parked session: start its tmux session again in the same worktree
+and resume the agent's last conversation, the same revive as Enter on a
+parked session in the TUI. Like spawn, it opens no terminal window: the
+session shows as live in moomux's front ends, ready to attach. <session> is
+a session name, its project:name ID, or its tmux session name. Flags go
+before the name.
+
+`
+
+// parseReopenArgs reads `moomux reopen`'s arguments without touching any
+// session: exactly one session name. -h is flag.ErrHelp, so reading the
+// options reopens nothing (park --help used to park its caller).
+func parseReopenArgs(args []string, out io.Writer) (name, prompt string, err error) {
+	fs := flag.NewFlagSet("reopen", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.StringVar(&prompt, "prompt", "", "message to type into the resumed agent once it is ready")
+	fs.Usage = func() {
+		fmt.Fprint(out, reopenUsage)
+		fs.PrintDefaults()
 	}
-	return s, nil
+	if err := fs.Parse(args); err != nil {
+		return "", "", err
+	}
+	if fs.NArg() != 1 {
+		return "", "", fmt.Errorf("reopen: expected one session name, got %q (flags go before the name; run 'moomux reopen -h')", fs.Args())
+	}
+	return fs.Arg(0), prompt, nil
+}
+
+// reopenTarget picks the parked session `moomux reopen` acts on, by name
+// only. A name that matches nothing, or a session whose tmux is running,
+// fails with the parked sessions listed, so a caller can find the right one.
+func reopenTarget(a *app.App, name string) (session.Session, error) {
+	live := a.Tmux.LiveSessions()
+	s, err := sessionByName(a.Store.All(), name)
+	if err == nil && live[s.TmuxSession] {
+		err = fmt.Errorf("%s is not parked (tmux session %s is running)", s.ID, s.TmuxSession)
+	}
+	if err == nil {
+		return s, nil
+	}
+	var parked []string
+	for _, p := range a.Store.All() {
+		if !live[p.TmuxSession] && !p.Archived {
+			parked = append(parked, "  "+p.ID)
+		}
+	}
+	if len(parked) == 0 {
+		return session.Session{}, fmt.Errorf("%w; no sessions are parked", err)
+	}
+	return session.Session{}, fmt.Errorf("%w; parked sessions:\n%s", err, strings.Join(parked, "\n"))
+}
+
+// runReopen implements `moomux reopen` with the TUI's revive, App.EnsureTmux
+// (its conversationCommand resumes the agent), in-process like `moomux park`;
+// App's lifecycle lock is cross-process, so a running `moomux serve` stays
+// consistent and picks the session up on its next poll. No terminal: an
+// agent's pane names whatever emulator it was started from, not the front
+// end the user is in (the desktop app attaches on its own), so like spawn it
+// leaves attaching to them.
+func runReopen(name, prompt string) error {
+	a, err := newApp()
+	if err != nil {
+		return err
+	}
+	s, err := reopenTarget(a, name)
+	if err != nil {
+		return fmt.Errorf("reopen: %w", err)
+	}
+	hint, err := a.EnsureTmux(s.ID)
+	if err != nil {
+		return fmt.Errorf("reopen: %w", err)
+	}
+	if hint != "" {
+		fmt.Fprintln(os.Stderr, "moomux:", hint)
+	}
+	// EnsureTmux may have migrated the tmux name.
+	if updated, ok := a.Store.Get(s.ID); ok {
+		s = updated
+	}
+	fmt.Println(s.TmuxSession)
+	// Spawn's prompt delivery: waits for the agent's pane, pastes, submits.
+	if err := a.StartFirstPrompt(s.TmuxSession, prompt, true); err != nil {
+		return fmt.Errorf("send prompt: %w (session %s was reopened but needs attention: tmux attach -t %s)",
+			err, s.TmuxSession, s.TmuxSession)
+	}
+	return nil
 }
 
 // runPark implements `moomux park`: stop the tmux session and close its

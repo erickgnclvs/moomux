@@ -224,6 +224,86 @@ func TestParkTarget(t *testing.T) {
 	}
 }
 
+// TestParseReopenArgs: reading reopen's options must reopen nothing, and it
+// takes exactly one session name.
+func TestParseReopenArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		args               []string
+		wantName, wantText string
+		wantErr            string
+	}{
+		{"long help", []string{"--help"}, "", "", flag.ErrHelp.Error()},
+		{"short help", []string{"-h"}, "", "", flag.ErrHelp.Error()},
+		{"unknown flag", []string{"--bogus"}, "", "", "not defined"},
+		{"no name", nil, "", "", "one session name"},
+		{"two names", []string{"a", "b"}, "", "", "one session name"},
+		{"prompt after the name", []string{"a", "-prompt", "hi"}, "", "", "one session name"},
+		{"name", []string{"a"}, "a", "", ""},
+		{"prompt", []string{"-prompt", "keep going", "demo:a"}, "demo:a", "keep going", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			name, prompt, err := parseReopenArgs(tc.args, &out)
+			if tc.wantErr == "" {
+				if err != nil || name != tc.wantName || prompt != tc.wantText {
+					t.Fatalf("got name %q prompt %q err %v; want %q %q", name, prompt, err, tc.wantName, tc.wantText)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got name %q err %v; want an error containing %q", name, err, tc.wantErr)
+			}
+			if errors.Is(err, flag.ErrHelp) && !strings.Contains(out.String(), "moomux reopen [-prompt <text>] <session>") {
+				t.Fatalf("help printed %q, want the usage", out.String())
+			}
+		})
+	}
+}
+
+// TestReopenTarget: reopen goes by name alone. The caller's pane and cwd
+// play no part (park used to resolve $TMUX first and hit its caller), a live
+// session is refused, and every failure lists the parked sessions.
+func TestReopenTarget(t *testing.T) {
+	a, root := twoSessions(t)
+	if err := a.Store.Put(session.Session{ID: "demo:c", Project: "demo", Name: "c", WorktreePath: filepath.Join(root, "c"), TmuxSession: "moomux-c-1111", Archived: true}); err != nil {
+		t.Fatal(err)
+	}
+	a.Tmux.Runner.(stubTmuxRunner)["list-sessions -F #{session_name}"] = "moomux-a-1111\n"
+	inA, inB := filepath.Join(root, "a", "src"), filepath.Join(root, "b", "src")
+	for _, tc := range []struct {
+		name, target, pane, cwd string
+		want                    string // a session ID, or else a substring of the error
+	}{
+		{"by name, caller in another session", "b", "%1", inA, "demo:b"},
+		{"by name, cwd inside the target", "b", "", inB, "demo:b"},
+		{"by id", "demo:b", "%1", inB, "demo:b"},
+		{"by tmux name", "moomux-b-1111", "%1", inA, "demo:b"},
+		{"archived but parked", "c", "%1", inA, "demo:c"},
+		{"live session", "a", "", inB, "demo:a is not parked"},
+		{"unknown name", "zzz", "%1", inA, "no moomux session named"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TMUX_PANE", tc.pane)
+			t.Chdir(tc.cwd)
+			s, err := reopenTarget(a, tc.target)
+			if strings.Contains(tc.want, ":") && !strings.Contains(tc.want, " ") {
+				if err != nil || s.ID != tc.want {
+					t.Fatalf("got session %q, err %v; want %q", s.ID, err, tc.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got session %q, err %v; want an error containing %q", s.ID, err, tc.want)
+			}
+			// The listing names the parked session, not the live or archived ones.
+			if msg := err.Error(); !strings.Contains(msg, "parked sessions:\n  demo:b") || strings.Contains(msg, "  demo:a") || strings.Contains(msg, "demo:c") {
+				t.Fatalf("error %q should list exactly the parked, unarchived session demo:b", msg)
+			}
+		})
+	}
+}
+
 // TestParkHelperCommandIsDetached reproduces the Codex /kill failure where
 // closing the iTerm tab killed `moomux park` before it reached tmux. The
 // helper must have its own session so it survives closing the invoking tab.
