@@ -1036,7 +1036,7 @@ An item is one content block of one transcript entry (`internal/chat`,
 | `kind` | all: `text`, `thinking`, `tool_call`, `tool_result`, `note`, `unknown` |
 | `text` | text, thinking, a tool call's input JSON, a tool's output, a note's body, an unknown block's raw JSON |
 | `tool` | `tool_call`: the tool's name |
-| `summary` | `tool_call`: one line from its input; `note`: a tag name, `compacted` or `image`; `unknown`: the block type |
+| `summary` | `tool_call`: one line from its input; `note`: a tag name, `compacted`, `image` or `prompt`; `unknown`: the block type |
 | `tool_id` | `tool_call`, `tool_result`: pairs a result with its call |
 | `error` | `tool_result` that failed |
 | `images` | how many images were left out: images are never sent |
@@ -1056,7 +1056,10 @@ several results gives none of them a patch.
 
 All but the first four are omitted when empty. Meta and sidechain entries,
 empty thinking (most thinking blocks carry only a signature) and
-whitespace-only text are skipped. User text that opens with a tag
+whitespace-only text are skipped. A meta prompt Claude Code sent on its own
+(`promptSource: "system"`: another session's message, a scheduled wakeup, an
+idle notice) is the exception: it starts a turn, so it is a `note` with
+summary `prompt`. User text that opens with a tag
 (`<task-notification>`, `<command-name>`, shell output) is harness output, so
 it is a `note`. Tool output is untrusted: a client puts it on screen as text,
 never as HTML.
