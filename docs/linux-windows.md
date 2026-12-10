@@ -3,6 +3,38 @@
 The release package targets Ubuntu 24.04 LTS and 26.04 LTS on amd64 and
 arm64. On Windows 11, install that same package inside Ubuntu on WSL2.
 
+## Prepare Ubuntu
+
+Do this before either install below. On Windows, first create the distro
+([Windows 11 with WSL2](#windows-11-with-wsl2)) and run everything inside it.
+
+1. On WSL, turn on systemd. Homebrew's services and the background core need
+   it. Check that `ps -p 1 -o comm=` reports `systemd`. If it does not, merge
+   the following into `/etc/wsl.conf`, then run `wsl --shutdown` from
+   PowerShell and reopen Ubuntu. This shuts down all running WSL distros, so
+   park sessions first if needed.
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+2. Refresh the package list and install the prerequisites:
+
+   ```bash
+   sudo apt-get update
+   sudo apt-get install -y build-essential procps curl file git dbus-user-session
+   ```
+
+   The update must finish with no `E:` lines. A stale list makes installs
+   fail with `404 Not Found`; "Mirror sync in progress" means wait 15–30
+   minutes and run it again. Homebrew needs the build tools, or
+   `brew install` stops with "No developer tools installed".
+   `dbus-user-session` gives systemd user services their bus. Some WSL images
+   leave it out, and `brew services` and `systemctl --user` then fail with
+   "Failed to connect to user scope bus". After installing it, run
+   `sudo systemctl restart "user@$(id -u).service"`.
+
 ## Install with Homebrew
 
 With [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux), on Ubuntu
@@ -20,7 +52,7 @@ trust, and naming a formula in full trusts it. If an upgrade stops with
 This also installs tmux, Git and
 [agent-usage](https://github.com/afitzgerald/agent-usage). moomux starts
 agent-usage's `brew services` timer on first run, which needs systemd (see
-below for WSL). `u` in the TUI upgrades through Homebrew. Use either Homebrew
+[Prepare Ubuntu](#prepare-ubuntu) for WSL). `u` in the TUI upgrades through Homebrew. Use either Homebrew
 or the `.deb`, not both.
 
 ## Install the .deb on Ubuntu
@@ -51,8 +83,8 @@ In PowerShell, run `wsl --install -d Ubuntu`, or use `wsl --list --online`
 to pick a versioned Ubuntu LTS. Reboot if prompted, finish creating your
 Linux user, and confirm `wsl --list --verbose` lists the distro as version
 `2`. Use [Windows Terminal](https://aka.ms/terminal) to open the Ubuntu
-profile. Do the Ubuntu install steps above **inside that distro**, including
-agent installation and sign-in. Keep repos and worktrees under the Linux
+profile. Do [Prepare Ubuntu](#prepare-ubuntu) and one of the installs above
+**inside that distro**, including agent installation and sign-in. Keep repos and worktrees under the Linux
 home directory (`~/src`, for example) for Linux filesystem semantics and
 performance. You can still open those files from Windows via `\\wsl.localhost`.
 
@@ -95,17 +127,8 @@ Then restart the service.
 
 On Ubuntu, enable user lingering with `loginctl enable-linger "$USER"` if
 the core needs to stay up after you log out of all sessions. On WSL, a
-systemd unit does not keep the distro running on its own.
-
-On WSL, check that `ps -p 1 -o comm=` reports `systemd`. If it does not,
-merge the following into `/etc/wsl.conf` inside Ubuntu, then run
-`wsl --shutdown` from PowerShell and reopen Ubuntu. This shuts down all
-running WSL distros, so park sessions first if needed.
-
-```ini
-[boot]
-systemd=true
-```
+systemd unit does not keep the distro running on its own, and it needs
+systemd turned on ([Prepare Ubuntu](#prepare-ubuntu)).
 
 ## Upgrade and uninstall
 
