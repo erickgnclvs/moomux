@@ -333,7 +333,7 @@ func TestNewlyMergedFlash(t *testing.T) {
 // visible text alone made it open "https://b.com/...". The row must carry an
 // OSC 8 hyperlink to the full URL so the terminal opens the real PR.
 func TestDetailTruncatedPRCarriesFullHyperlink(t *testing.T) {
-	prURL := "https://github.com/eGiftify/eg_system/pull/7877"
+	prURL := "https://github.com/example/repo/pull/7877"
 	cfg := &config.Config{Projects: map[string]config.Project{"demo": {Repo: "/tmp/demo"}}}
 	be := &fakeBackend{sessions: []session.Session{
 		{ID: "demo:one", Project: "demo", Name: "one", PR: prURL},

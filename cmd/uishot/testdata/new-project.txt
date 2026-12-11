@@ -4,8 +4,8 @@
 │                                      │
 │  Add project                         │
 │                                      │
-│  repo:> repo path (e.g. ~/Devel…     │
-│  name:> name (e.g. eg_system)        │
+│  repo:> repo path (e.g. ~/code/…     │
+│  name:> name (e.g. my-app)           │
 │  base branch:> base branch (def…     │
 │  dangerous:[off]                     │
 │  branch prefix:> branch prefix …     │
@@ -27,8 +27,8 @@
 │                                                          │
 │  Add project                                             │
 │                                                          │
-│  repo:          > repo path (e.g. ~/Development/eg_…     │
-│  name:          > name (e.g. eg_system)                  │
+│  repo:          > repo path (e.g. ~/code/my-app)         │
+│  name:          > name (e.g. my-app)                     │
 │  base branch:   > base branch (default:…                 │
 │  dangerous:     [off]                                    │
 │  branch prefix: > branch prefix (option…                 │
@@ -53,8 +53,8 @@
 │                                                                      │
 │  Add project                                                         │
 │                                                                      │
-│  repo:          > repo path (e.g. ~/Development/eg_system)           │
-│  name:          > name (e.g. eg_system)                              │
+│  repo:          > repo path (e.g. ~/code/my-app)                     │
+│  name:          > name (e.g. my-app)                                 │
 │  base branch:   > base branch (default:…                             │
 │  dangerous:     [off]                                                │
 │  branch prefix: > branch prefix (option…                             │
@@ -82,8 +82,8 @@
            │                                                                            │           
            │  Add project                                                               │           
            │                                                                            │           
-           │  repo:          > repo path (e.g. ~/Development/eg_system)                 │           
-           │  name:          > name (e.g. eg_system)                                    │           
+           │  repo:          > repo path (e.g. ~/code/my-app)                           │           
+           │  name:          > name (e.g. my-app)                                       │           
            │  base branch:   > base branch (default:…                                   │           
            │  dangerous:     [off]                                                      │           
            │  branch prefix: > branch prefix (option…                                   │           

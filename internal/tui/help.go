@@ -4,6 +4,9 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/erickgnclvs/moomux/internal/sessionview"
+	"github.com/erickgnclvs/moomux/internal/watcher"
 )
 
 // helpEntry is a single "key → description" line in the help overlay.
@@ -101,6 +104,18 @@ func (m *Model) helpGroups() []helpGroup {
 				{"u", updateDesc},
 			},
 		},
+		{
+			// The status row's cow wording, in plain words. The labels come
+			// from the core, so a reworded one can't drift from this legend.
+			title: "Status",
+			entries: []helpEntry{
+				{sessionview.Label(watcher.Working), "agent is working"},
+				{sessionview.Label(watcher.NeedsInput), "agent needs your input"},
+				{sessionview.Label(watcher.Done), "agent finished its turn"},
+				{sessionview.Label(watcher.Background), "a background command is running"},
+				{sessionview.Label(watcher.Unknown), "parked: tmux stopped, worktree kept"},
+			},
+		},
 	}
 }
 
@@ -121,6 +136,12 @@ func (m *Model) renderHelp() string {
 	colWidth := avail / perRow
 	cols := make([]string, len(groups))
 	for i, g := range groups {
+		// A last group with no neighbour takes the whole row; in half of it
+		// the status legend's long labels leave its descriptions no room.
+		colWidth := colWidth
+		if i == len(groups)-1 && i%perRow == 0 {
+			colWidth = avail
+		}
 		var b strings.Builder
 		b.WriteString(helpGroupStyle.Render(g.title))
 		b.WriteString("\n")

@@ -1293,8 +1293,8 @@ func (m *Model) newProjectForm() projectForm {
 	}
 	pf := projectForm{
 		inputs: []textinput.Model{
-			mk("name (e.g. eg_system)", 32),
-			mk("repo path (e.g. ~/Development/eg_system)", 48),
+			mk("name (e.g. my-app)", 32),
+			mk("repo path (e.g. ~/code/my-app)", 48),
 			mk("base branch (default: main)", 24),
 			mk("branch prefix (optional)", 24),
 		},

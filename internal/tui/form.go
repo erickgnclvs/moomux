@@ -459,7 +459,13 @@ var editProjectFieldHints = []string{
 
 func (m *Model) renderNewProject() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("Add project"))
+	// The first run lands here before anything else has been shown, so the
+	// title greets; it stays one line so the form still fits a 40x20 terminal.
+	title := "Add project"
+	if len(m.cfg.Projects) == 0 {
+		title = "Welcome to moomux: add a project"
+	}
+	b.WriteString(titleStyle.Render(title))
 	b.WriteString("\n\n")
 	for _, focus := range newProjectFocuses {
 		m.writeProjFormRow(&b, focus)

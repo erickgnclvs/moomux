@@ -658,13 +658,13 @@ func renderScreen(screenName string, width, height int, theme, appearance string
 	case "multiview-detail-ticket-and-pr", "multiview-compact-detail":
 		now := time.Now().UTC()
 		cfg = &config.Config{Projects: map[string]config.Project{
-			"eg_system": {Kind: "git", Repo: "/tmp/eg_system", BaseBranch: "main"},
-			"dev_setup": {Kind: "git", Repo: "/tmp/dev_setup", BaseBranch: "main"},
-			"moomux":    {Kind: "git", Repo: "/tmp/moomux", BaseBranch: "main"},
-		}, Order: []string{"eg_system", "dev_setup", "moomux"}}
+			"storefront": {Kind: "git", Repo: "/tmp/storefront", BaseBranch: "main"},
+			"dotfiles":   {Kind: "git", Repo: "/tmp/dotfiles", BaseBranch: "main"},
+			"moomux":     {Kind: "git", Repo: "/tmp/moomux", BaseBranch: "main"},
+		}, Order: []string{"storefront", "dotfiles", "moomux"}}
 		sessions = []session.Session{
-			{ID: "eg_system:one", Project: "eg_system", Name: "express-reference-number", WorktreePath: "/tmp/eg_system/one", TmuxSession: "moomux-eg-one", CreatedAt: now, Agent: "claude"},
-			{ID: "dev_setup:one", Project: "dev_setup", Name: "show-ports", WorktreePath: "/tmp/dev_setup/one", TmuxSession: "moomux-dev-one", CreatedAt: now, Agent: "claude"},
+			{ID: "storefront:one", Project: "storefront", Name: "checkout-retry", WorktreePath: "/tmp/storefront/one", TmuxSession: "moomux-storefront-one", CreatedAt: now, Agent: "claude"},
+			{ID: "dotfiles:one", Project: "dotfiles", Name: "show-ports", WorktreePath: "/tmp/dotfiles/one", TmuxSession: "moomux-dotfiles-one", CreatedAt: now, Agent: "claude"},
 			{
 				ID: "moomux:one", Project: "moomux", Name: "compact-detail-section",
 				WorktreePath: "/tmp/moomux/one", TmuxSession: "moomux-moomux-one", CreatedAt: now, Agent: "claude",
