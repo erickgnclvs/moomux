@@ -49,14 +49,14 @@
    (--)\_                                                               
    (__)\ )                                                              
 ┌──────────────────────────────────┐┌──────────────────────────────────┐
-│ 🦊 dev_setup                     ││ 🐄 moomux                        │
+│ 🦊 dotfiles                      ││ 🐄 moomux                        │
 │                                  ││                                  │
 │  ⬤  show-ports                   ││  ⬤  compact-detail-secti… 🎫 🔀  │
 │                                  ││                                  │
 │ ──────────────────────────────── ││ ──────────────────────────────── │
 │ status:    ⬤  in the barn        ││ status:    ⬤  in the barn        │
 │ name:      show-ports            ││ name:      compact-detail-se…    │
-│ tmux:      moomux-dev-one        ││ pr:        #5478                 │
+│ tmux:      moomux-dotfiles-o…    ││ pr:        #5478                 │
 │                                  ││ pr status: open, CI passing      │
 │                                  ││ tmux:      moomux-moomux-one     │
 │                                  ││                                  │
@@ -64,7 +64,7 @@
 │                                  ││                                  │
 │                                  ││                                  │
 │   ^__^                           ││   ^__^                           │
-│ _/(--)  out to pasture           ││ _/(--)  mootering off for n…     │
+│ _/(--)  herd nothing, seen …     ││ _/(--)  mootering off for n…     │
 │  \(__)                           ││  \(__)                           │
 └──────────────────────────────────┘└──────────────────────────────────┘
                                                                         
@@ -74,7 +74,7 @@
    (--)\_                                                                                           
    (__)\ )                                                                                          
 ┌────────────────────────────────────────────────┐┌────────────────────────────────────────────────┐
-│ 🦊 dev_setup                                   ││ 🐄 moomux                                      │
+│ 🦊 dotfiles                                    ││ 🐄 moomux                                      │
 │                                                ││                                                │
 │  ⬤  show-ports                                 ││  ⬤  compact-detail-section              🎫 🔀  │
 │                                                ││                                                │
@@ -88,7 +88,7 @@
 │ ────────────────────────────────────────────── ││ ────────────────────────────────────────────── │
 │ status:    ⬤  in the barn                      ││ status:    ⬤  in the barn                      │
 │ name:      show-ports                          ││ name:      compact-detail-section              │
-│ tmux:      moomux-dev-one                      ││ pr:        #5478                               │
+│ tmux:      moomux-dotfiles-one                 ││ pr:        #5478                               │
 │                                                ││ pr status: open, CI passing                    │
 │                                                ││ tmux:      moomux-moomux-one                   │
 │                                                ││                                                │
@@ -97,7 +97,7 @@
 │                                                ││                                                │
 │                                                ││                                                │
 │   ^__^                                         ││   ^__^                                         │
-│ _/(--)  out to pasture                         ││ _/(--)  mootering off for now                  │
+│ _/(--)  herd nothing, seen nothing             ││ _/(--)  mootering off for now                  │
 │  \(__)                                         ││  \(__)                                         │
 └────────────────────────────────────────────────┘└────────────────────────────────────────────────┘
                                                                                                     

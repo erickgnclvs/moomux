@@ -12,7 +12,37 @@
                 ||     ||
 ```
 
-A TUI for managing [Claude Code](https://claude.com/claude-code) agent sessions across git worktrees. Creates a worktree + branch, starts a tmux session, launches the session's agent (`claude`, `codex`, `opencode`, or `antigravity`), and opens a terminal tab — all in one keypress. Single Go binary. No daemon is needed: the TUI runs the core in-process, or attaches to a `moomux serve` core if one is running (see [Background core](#background-core)).
+**Run coding agents in parallel, and see which one needs you.**
+
+moomux runs [Claude Code](https://claude.com/claude-code), Codex, OpenCode and Antigravity on your own computer. Each task gets its own git worktree, branch and tmux session, started with one keypress. This repository is the core and its terminal UI. The same core drives the [Moomux apps](https://afitzgerald.github.io/moomux/) for Mac, iPhone, Android, Windows and Ubuntu, so every screen shows the same sessions.
+
+![The moomux terminal UI: four sessions, one in each state, with the selected session's ticket, tmux name, worktree and first prompt beside the list](docs/img/tui.png)
+
+## What you get
+
+- **One keypress per task.** `n` creates a worktree and branch, starts a tmux session, launches the agent with your prompt, and opens a terminal tab.
+- **State at a glance.** Each session shows whether its agent is working, done, or waiting for you, so you go where you are needed.
+- **Ticket and pull request on every session.** A tagged session shows its PR's state, conflicts and CI result, and agents tag their own sessions when they open a PR.
+- **Park and resume.** `x` stops a session and keeps its worktree and branch. Reopening it resumes the agent's last conversation.
+- **Agents that delegate.** An agent can start a new session for a sub-task with `/spawn`, and so can any script with [`moomux spawn`](#spawning-a-session-from-the-cli).
+- **Any screen.** The terminal UI works down to 40 columns over SSH or Mosh. The [Moomux apps](https://afitzgerald.github.io/moomux/) add chat, diffs and notifications on desktop and phone.
+- **Plain tmux and git.** Quit moomux and the sessions keep running; `tmux attach` still works. It is one Go binary with no account and no relay. [SECURITY.md](SECURITY.md) lists what it can touch.
+
+The status row speaks cow. This is what it means:
+
+| Dot | Status row | Meaning |
+|---|---|---|
+| blue (default theme) | grazing | The agent is working. |
+| orange | mooing for you | The agent needs your input. |
+| green | chewing cud | The agent finished its turn. |
+| grey | in the barn | Parked: tmux is stopped, the worktree and branch are kept. |
+
+## Quick start
+
+1. [Install](#install) moomux and at least one agent CLI.
+2. Run `moomux`. The first run asks for a project: the path to a git repository.
+3. Press `n`, type the task as the first prompt, and press `enter`. The agent starts in a new terminal tab, in its own worktree.
+4. Go back to the moomux list. Press `n` again for the next task, `enter` to open a session, `x` to park one, and `?` for every key.
 
 ## Install
 
@@ -45,12 +75,6 @@ be on `$PATH`, but only for the agents you use.
 [GitHub Releases](https://github.com/erickgnclvs/moomux/releases). See the
 [Ubuntu and Windows setup](docs/linux-windows.md) for installation, upgrades,
 the optional background service, and a feature matrix.
-
-In the moomux TUI, select **opencode** under **Agent**. With OpenCode v2, **OpenCode agent** lists the project's visible primary agents, including custom agents. Use **← / →** to choose an agent, a **Model**, and an **Effort**. Effort lists the reasoning variants supported by that model. With the model on **default**, moomux uses the agent’s configured model or the project default to list variants. Selecting an effort launches that model and variant together. On the CLI, use `-opencode-agent <id>` and `-model provider/model#variant`. OpenCode v1 offers model discovery only in the moomux form.
-
-Inside OpenCode v2, **Shift+Tab** cycles agents such as Build and Plan. **Ctrl+X**, then **A**, opens the agent picker. **Ctrl+X**, then **M**, opens the model picker. **Ctrl+T** cycles the selected model’s reasoning variants. **Ctrl+P** opens the command palette. After parking and reopening, **Ctrl+X**, then **L**, opens the conversation history. These are OpenCode’s default bindings. OpenCode handles its own approvals. The moomux **Dangerous** setting has no effect for this agent.
-
-Moomux reads OpenCode v2’s full-screen terminal status from the agent pane. A running turn shows **Working**, a pending approval or question form shows **Needs input**, and an idle client shows **Done**. Closing the tmux session shows **Parked**. If a user pipe already owns the pane, or the client emits no terminal status, moomux estimates activity from the OpenCode database by worktree. That fallback reports **Working** for ten seconds after an update, then **Done**. A live worktree with no recorded status has state `unknown`.
 
 **Agent usage**: Homebrew installs [agent-usage](https://github.com/afitzgerald/agent-usage) with moomux, and moomux starts its service on first run. It supplies Claude and Codex usage and the Claude and Codex models and thinking levels in the new-session form; without it, the only choice for either is `default`. See [Agent usage](#agent-usage). With any other install method, install it yourself:
 
@@ -92,7 +116,12 @@ A project can override this default with its own window/pane arrangement — see
 
 ### Remote and mobile use
 
-For a phone-first setup—including Mosh, durable tmux sessions, mobile
+The [Moomux apps](https://afitzgerald.github.io/moomux/) are the easiest way to
+use these sessions from a phone or another computer: they show each session's
+state, a chat with its agent, its diff and its pull request. See
+[Pairing an iPhone](#pairing-an-iphone) for the iPhone app.
+
+To use the terminal UI itself from a phone—including Mosh, durable tmux sessions, mobile
 approvals, notifications, voice prompting, and diff review—see
 [Moshi with Claude Code](https://getmoshi.app/guides/claude-code).
 
@@ -118,7 +147,7 @@ zooming or resizing from either device can affect what the other displays.
 
 ### Pairing an iPhone
 
-The moomux iPhone app talks to the same core as the TUI, over
+The [Moomux iPhone app](https://afitzgerald.github.io/moomux/) talks to the same core as the TUI, over
 [Tailscale](https://tailscale.com/download). Sign in to the same Tailscale
 account on the computer and the iPhone, then run this on the computer and
 scan the code with the Moomux app on the iPhone (the iPhone's Camera
@@ -150,59 +179,11 @@ Tailscale IPs from it. Other devices still reach it by its Tailscale name.
 
 ### Voice input
 
-The chat view's mic button turns speech into text in the message box, on the
-computer running moomux: you edit it and send it as an ordinary message, and
-no audio goes to the agent. It needs whisper.cpp's `whisper-cli`, ffmpeg and
-a speech model on that computer. If anything is missing, the mic says what,
-and how to install it there.
-
-Install the two programs for your system below, then get the model:
-
-```bash
-moomux voice setup
-```
-
-It downloads the model (about 466 MB, English only) to
-`~/.local/share/moomux/models/ggml-small.en.bin`, the exact path moomux looks
-at, and checks for the other two. To download it yourself instead, save
-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
-at that path. A 30-second clip takes about 2.5 seconds on an M4.
-
-#### macOS
-
-```bash
-brew install whisper.cpp ffmpeg
-```
-
-#### Linux
-
-On Ubuntu 26.04 or later:
-
-```bash
-sudo apt install whisper.cpp ffmpeg
-```
-
-On older Ubuntu, install ffmpeg with apt and build `whisper-cli`:
-
-```bash
-sudo apt install build-essential cmake git ffmpeg
-git clone --depth 1 https://github.com/ggml-org/whisper.cpp
-cd whisper.cpp
-cmake -B build -DBUILD_SHARED_LIBS=OFF
-cmake --build build -j --config Release
-sudo install build/bin/whisper-cli /usr/local/bin/
-```
-
-If you installed moomux with Homebrew, `brew install whisper.cpp ffmpeg` works
-on any version. The `.deb`'s background core only looks in `/usr/local/bin`
-and `/usr/bin`, so with it, use apt or the build above.
-
-#### Windows
-
-moomux runs inside WSL2, so voice input does too: run the Linux steps in your
-Ubuntu terminal, not in PowerShell. moomux can't use programs installed in
-Windows (with winget, say), and the model goes in your Ubuntu home folder,
-not your Windows one. `lsb_release -r` shows which Ubuntu you have.
+The chat view's mic button in the Moomux apps turns speech into text on the
+computer running moomux; no audio goes to the agent. It needs whisper.cpp,
+ffmpeg and a speech model there. `moomux voice setup` downloads the model and
+checks for the other two. See [Voice input](docs/voice.md) for the steps on
+macOS, Linux and Windows.
 
 ## Recommended tmux config
 
@@ -246,52 +227,6 @@ Each session can be tagged with a ticket and/or PR link (`t`), shown as icons in
 
 SSH is auto-detected. Other transports (e.g. mosh) don't set anything moomux can detect, so press `R` to force copy mode on (or back off, toggling) — the current state is shown in the `?` help overlay.
 
-## Build
-
-```bash
-git clone https://github.com/erickgnclvs/moomux && cd moomux
-
-make build    # compile ./moomux
-make test     # go test ./... -race -count=1
-make test-e2e # go test -tags e2e ./e2e/... — real tmux sessions + git worktrees under a temp dir
-make install  # build + copy to $PREFIX/bin (default ~/.local/bin)
-make run      # build + run
-make clean    # remove the built binary, and the copy make install left in $PREFIX/bin
-```
-
-Requires Go, plus `tmux` and `git` (checked by `make install`/`make run` via `check-deps`).
-
-Or build and run directly with `go` instead of `make`:
-
-```bash
-go build -o moomux . && ./moomux
-```
-
-### Local development
-
-A plain `./moomux` connects to the running background core, even when you just rebuilt the TUI. The core launches the agent. To test a local launcher while Homebrew is running, use `./moomux spawn -list`, then `./moomux spawn -project <project> -agent opencode`. To test the full form against your build on the shared socket, stop the Homebrew service, run `./moomux serve`, and open `./moomux ui` in a second terminal. When finished, stop the local core and start the Homebrew service again.
-
-If you installed moomux via Homebrew, `moomux` on your `$PATH` resolves to
-Homebrew's bin dir (`/opt/homebrew/bin` on Apple Silicon, `/usr/local/bin` on
-Intel Macs and Linuxbrew — run `brew --prefix` to check yours) — and that
-typically comes *before* `~/.local/bin` in `$PATH`, so `make install` alone
-won't make your local build the one that actually runs when you type
-`moomux`, or the one tmux/hooks invoke as a subprocess.
-
-To develop against your own build:
-
-1. Make sure `~/.local/bin` comes before Homebrew's bin dir in `$PATH` — e.g.
-   add `export PATH="$HOME/.local/bin:$PATH"` near the end of your shell
-   profile (after any Homebrew `shellenv` line), so it wins unconditionally.
-2. `make install` from your working copy.
-3. Open a new shell (or `source` your profile / `hash -r`) so the `$PATH`
-   change and shell command cache pick up the change, then confirm with
-   `which moomux` and `moomux --version` that it now resolves to your build.
-
-Run `make clean` to remove the installed dev build (`$PREFIX/bin/moomux`, in
-addition to the local `./moomux` binary) and fall back to the Homebrew/Go
-install again.
-
 ## Run
 
 ```bash
@@ -329,6 +264,14 @@ The installed tag skill tells Claude Code, Codex, and Antigravity to tag the ses
 For compatibility, moomux also keeps installing legacy Codex custom prompts under `~/.codex/prompts/`. Older Codex CLI versions may expose those as `/prompts:kill`, `/prompts:tag`, `/prompts:spawn`, and `/prompts:reseed`. Codex and Antigravity skills instruct the agent to run the corresponding `moomux` CLI command; Claude Code commands can execute it directly. opencode sessions have no equivalent yet — use the moomux list.
 
 The chorded keys have plain-letter alternates for keyboards that can't send modifier+special-key chords (mobile terminal clients, terminals without `extended-keys`): `K`/`J` reorder session, `H`/`L` reorder project, `[`/`]` switch project.
+
+## OpenCode
+
+Select **opencode** under **Agent** in the new-session form, or pass
+`-agent opencode` to `moomux spawn`. With OpenCode v2 the form also offers the
+project's agents, models and reasoning efforts. See
+[OpenCode sessions](docs/opencode.md) for the form, OpenCode's own keys, and
+how moomux reads its status.
 
 ## External diff tool
 
@@ -484,3 +427,13 @@ done
 ```
 
 Only scripts with the executable bit set are run; anything else in the directory is ignored.
+
+## Build
+
+```bash
+git clone https://github.com/erickgnclvs/moomux && cd moomux
+make install   # build and copy to ~/.local/bin; needs Go, tmux and git
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the other make targets, running a
+local build beside a Homebrew install, and what a pull request needs.

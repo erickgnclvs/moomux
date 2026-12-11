@@ -73,7 +73,8 @@ func unknownCommand(args []string) error {
 }
 
 func printUsage() {
-	fmt.Println(`moomux manages Claude Code / codex / opencode / antigravity sessions across git worktrees.
+	fmt.Println(`moomux runs Claude Code, Codex, OpenCode and Antigravity sessions in parallel,
+each in its own git worktree and tmux session.
 
 Usage:
   moomux            Launch the interactive TUI.

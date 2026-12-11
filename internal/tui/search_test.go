@@ -12,7 +12,7 @@ func TestMatchSessionsFiltersByNameCaseInsensitive(t *testing.T) {
 	all := []session.Session{
 		{ID: "1", Project: "moomux", Name: "feature-auth"},
 		{ID: "2", Project: "moomux", Name: "bugfix-login"},
-		{ID: "3", Project: "eg_system", Name: "FEATURE-billing"},
+		{ID: "3", Project: "storefront", Name: "FEATURE-billing"},
 	}
 
 	got := matchSessions(all, "feature")

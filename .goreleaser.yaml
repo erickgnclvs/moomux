@@ -50,7 +50,7 @@ nfpms:
   - package_name: moomux
     maintainer: Moomux maintainers <109112635+erickgnclvs@users.noreply.github.com>
     homepage: https://github.com/erickgnclvs/moomux
-    description: Manage agent sessions across Git worktrees and tmux panes.
+    description: Run coding agents in parallel git worktrees and tmux sessions.
     license: MIT
     formats: [deb]
     file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
@@ -86,7 +86,7 @@ brews:
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
     homepage: https://github.com/erickgnclvs/moomux
-    description: "A tmux session manager TUI"
+    description: "Run coding agents in parallel git worktrees and tmux sessions"
     license: MIT
     dependencies:
       - name: tmux

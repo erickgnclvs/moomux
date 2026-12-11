@@ -49,21 +49,21 @@
    (--)\_                                                               
    (__)\ )                                                              
 ┌──────────────────────────────────┐┌──────────────────────────────────┐
-│ 🦊 dev_setup                     ││ 🐄 moomux                        │
+│ 🦊 dotfiles                      ││ 🐄 moomux                        │
 │                                  ││                                  │
 │  ⬤  show-ports                   ││  ⬤  compact-detail-secti… 🎫 🔀  │
 │                                  ││                                  │
 │ ──────────────────────────────── ││ ──────────────────────────────── │
-│ project:   dev_setup             ││ project:   moomux                │
+│ project:   dotfiles              ││ project:   moomux                │
 │ status:    ⬤  in the barn        ││ status:    ⬤  in the barn        │
 │ name:      show-ports            ││ name:      compact-detail-se…    │
 │ agent:     claude                ││ agent:     claude                │
-│ tmux:      moomux-dev-one        ││ ticket:    …r.example/TICK-42    │
-│ worktree:  /tmp/dev_setup/one    ││ pr:        …le/repo/pull/5478    │
+│ tmux:      moomux-dotfiles-o…    ││ ticket:    …r.example/TICK-42    │
+│ worktree:  /tmp/dotfiles/one     ││ pr:        …le/repo/pull/5478    │
 │ created:   just now              ││ pr status: open, CI passing      │
 │                                  ││ tmux:      moomux-moomux-one     │
 │  ______________________________  ││ worktree:  /tmp/moomux/one       │
-│ < out to pasture               > ││ created:   just now              │
+│ < herd nothing, seen nothing   > ││ created:   just now              │
 │  ------------------------------  ││                                  │
 │         \   ^__^                 ││  ______________________________  │
 └──────────────────────────────────┘└──────────────────────────────────┘
@@ -74,17 +74,17 @@
    (--)\_                                                                                           
    (__)\ )                                                                                          
 ┌────────────────────────────────────────────────┐┌────────────────────────────────────────────────┐
-│ 🦊 dev_setup                                   ││ 🐄 moomux                                      │
+│ 🦊 dotfiles                                    ││ 🐄 moomux                                      │
 │                                                ││                                                │
 │  ⬤  show-ports                                 ││  ⬤  compact-detail-section              🎫 🔀  │
 │                                                ││                                                │
 │ ────────────────────────────────────────────── ││ ────────────────────────────────────────────── │
-│ project:   dev_setup                           ││ project:   moomux                              │
+│ project:   dotfiles                            ││ project:   moomux                              │
 │ status:    ⬤  in the barn                      ││ status:    ⬤  in the barn                      │
 │ name:      show-ports                          ││ name:      compact-detail-section              │
 │ agent:     claude                              ││ agent:     claude                              │
-│ tmux:      moomux-dev-one                      ││ ticket:    https://tracker.example/TICK-42     │
-│ worktree:  /tmp/dev_setup/one                  ││ pr:        …thub.com/example/repo/pull/5478    │
+│ tmux:      moomux-dotfiles-one                 ││ ticket:    https://tracker.example/TICK-42     │
+│ worktree:  /tmp/dotfiles/one                   ││ pr:        …thub.com/example/repo/pull/5478    │
 │ created:   just now                            ││ pr status: open, CI passing                    │
 │                                                ││ tmux:      moomux-moomux-one                   │
 │                                                ││ worktree:  /tmp/moomux/one                     │
@@ -92,7 +92,7 @@
 │                                                ││                                                │
 │                                                ││                                                │
 │  ________________________________________      ││  ________________________________________      │
-│ < out to pasture                         >     ││ < mootering off for now                  >     │
+│ < herd nothing, seen nothing             >     ││ < mootering off for now                  >     │
 │  ----------------------------------------      ││  ----------------------------------------      │
 │         \   ^__^                               ││         \   ^__^                               │
 │          \  (--)\_______                       ││          \  (--)\_______                       │

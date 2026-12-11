@@ -43,8 +43,8 @@ func TestLoadValidConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	writeFile(t, path, `
-[projects.eg_system]
-repo          = "~/Development/eg_system"
+[projects.storefront]
+repo          = "~/Development/storefront"
 branch_prefix = "erickgoncalves"
 base_branch   = "main"
 
@@ -60,7 +60,7 @@ base_branch = "main"
 	if len(cfg.Projects) != 2 {
 		t.Fatalf("want 2 projects, got %d", len(cfg.Projects))
 	}
-	p := cfg.Projects["eg_system"]
+	p := cfg.Projects["storefront"]
 	if p.BranchPrefix != "erickgoncalves" {
 		t.Fatalf("BranchPrefix = %q", p.BranchPrefix)
 	}

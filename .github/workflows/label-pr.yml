@@ -1,0 +1,37 @@
+name: Label PR
+
+# Release notes group merged PRs by label (.github/release.yml), and the What's
+# New screen shows the same groups. Nobody labels by hand, so every PR used to
+# land under "Other changes" and docs PRs were never excluded. Label from the
+# title prefix instead.
+#
+# pull_request_target so a fork's PR gets a token that can label. Nothing from
+# the PR is checked out or run, and the title reaches the script through the
+# environment, never by interpolation into it.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Label from the title prefix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          case "$TITLE" in
+            feat*) label=enhancement ;;
+            fix*) label=bug ;;
+            docs*) label=documentation ;;
+            *) exit 0 ;;
+          esac
+          gh pr edit "$PR" --repo "$REPO" --add-label "$label"

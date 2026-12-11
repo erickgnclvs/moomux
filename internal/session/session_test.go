@@ -337,7 +337,7 @@ func TestReorderPreservesConcurrentFieldChange(t *testing.T) {
 }
 
 func TestMakeID(t *testing.T) {
-	if got := MakeID("eg_system", "hash-password"); got != "eg_system:hash-password" {
+	if got := MakeID("storefront", "hash-password"); got != "storefront:hash-password" {
 		t.Fatalf("got %q", got)
 	}
 }
