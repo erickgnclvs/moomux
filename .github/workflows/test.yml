@@ -126,7 +126,7 @@ jobs:
       # actually reaches, so an unreachable one in a required module doesn't
       # block every merge until an upstream release lands.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       # The version-bump logic that tags and ships every merge to main had a
       # test that nothing ever ran.
