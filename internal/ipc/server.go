@@ -417,6 +417,10 @@ func saveFile(tmp, name string, data []byte) (string, error) {
 // compilers and rg print after it ("main.go:12:5: undefined: x").
 var lineSuffix = regexp.MustCompile(`:\d*$`)
 
+// A location suffix can follow the closing parenthesis or be part of the
+// enclosed path. Keep it for stripLocation in either case.
+var parenthesizedPath = regexp.MustCompile(`(?s)^\((.+)\)((?::\d*){0,3})$`)
+
 // stripLocation drops a compiler/grep location from a path that isn't
 // there, one piece at a time — trailing ":", then ":col", then ":line" —
 // stopping at the first path that exists, so a real file whose name ends
@@ -431,6 +435,31 @@ func stripLocation(path string) string {
 			break
 		}
 		path = path[:loc[0]]
+	}
+	return path
+}
+
+// lookupFilePath applies the location and base rules before checking whether
+// the selected path can be served.
+func lookupFilePath(bases []string, path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, path[1:])
+		}
+	}
+	if filepath.IsAbs(path) {
+		return stripLocation(path)
+	}
+	rel := path
+	for _, base := range bases {
+		if base == "" {
+			continue
+		}
+		// The last base tried is what a "does not exist" names.
+		path = stripLocation(filepath.Join(base, rel))
+		if _, err := os.Lstat(path); err == nil {
+			break
+		}
 	}
 	return path
 }
@@ -456,28 +485,14 @@ func resolveFile(bases, roots []string, path string) (*os.Root, string, string, 
 	if path == "" {
 		return nil, "", "", errors.New("empty path")
 	}
-	// Expanded so a ~ path is judged by where it really is: refused as
-	// outside, or served when it is inside the worktree.
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			path = filepath.Join(home, path[1:])
+	candidate := lookupFilePath(bases, path)
+	if wrapped := parenthesizedPath.FindStringSubmatch(path); wrapped != nil {
+		// Lstat lets a literal symlink win even if its target is missing.
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			candidate = lookupFilePath(bases, wrapped[1]+wrapped[2])
 		}
 	}
-	if filepath.IsAbs(path) {
-		path = stripLocation(path)
-	} else {
-		rel := path
-		for _, base := range bases {
-			if base == "" {
-				continue
-			}
-			// The last base tried is what a "does not exist" names.
-			path = stripLocation(filepath.Join(base, rel))
-			if _, err := os.Lstat(path); err == nil {
-				break
-			}
-		}
-	}
+	path = candidate
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, "", "", readErr(path, err)

@@ -1406,6 +1406,7 @@ func TestReadFile(t *testing.T) {
 		{"file used as a folder", "src/Foo.swift/x", "", "", "does not exist", nil},
 		{"unreadable", "locked", "", "", "permission denied", nil},
 		{"../ escape", "../outside/secret", "", "", "outside this session's worktree", nil},
+		{"wrapped ../ escape", "(../outside/secret)", "", "", "outside this session's worktree", nil},
 		{"symlink to outside", "link", "", "", "outside this session's worktree", nil},
 		{"temp dir", filepath.Join(tmp, "shot.png"), filepath.Join(realTmp, "shot.png"), "png", "", nil},
 		{"directory", "src", "", "", "is a folder", nil},
@@ -1594,6 +1595,75 @@ func TestResolveFileOverTheWire(t *testing.T) {
 	}
 	if _, err := c.ResolveFile("nope", "Foo.swift"); err == nil || !strings.Contains(err.Error(), "no session") {
 		t.Fatalf("ResolveFile of an unknown session: %v", err)
+	}
+}
+
+func TestTerminalFilePathsOverTheWire(t *testing.T) {
+	wt := t.TempDir()
+	const screenshot = ".build/claude-chat/screens/chromium-before-card.png"
+	for name, data := range map[string]string{
+		screenshot:        "png",
+		"notes.txt":       "worktree notes",
+		"pane/notes.txt":  "pane notes",
+		"(notes.txt)":     "literal notes",
+		"pane/report(v2)": "report",
+		"pane/unpaired":   "unpaired",
+		"pane/(unpaired)": "literal unpaired",
+	} {
+		path := filepath.Join(wt, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/etc", filepath.Join(wt, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc", filepath.Join(wt, "pane", "(report(v2))")); err != nil {
+		t.Fatal(err)
+	}
+	b := &fakeBackend{
+		sessions: []session.Session{{ID: "s1", WorktreePath: wt, TmuxSession: "moomux-s1"}},
+		paneCwd:  func(string) (string, error) { return filepath.Join(wt, "pane"), nil },
+	}
+	c, _ := start(t, b, nil, nil)
+	for _, tc := range []struct{ name, input, file, data, wantErr string }{
+		{"wrapped screenshot", "(" + screenshot + ")", screenshot, "png", ""},
+		{"ordinary path uses pane first", "notes.txt", "pane/notes.txt", "pane notes", ""},
+		{"literal worktree name wins over pane fallback", "(notes.txt)", "(notes.txt)", "literal notes", ""},
+		{"embedded parentheses and location inside", "(report(v2):42:7:)", "pane/report(v2)", "report", ""},
+		{"location outside", "(unpaired):42:7:", "pane/(unpaired)", "literal unpaired", ""},
+		{"wrapped path with location outside", "(pane/report(v2)):42:7:", "pane/report(v2)", "report", ""},
+		{"one pair only", "((unpaired))", "pane/(unpaired)", "literal unpaired", ""},
+		{"wrapped symlink outside", "(outside)", "", "", "outside this session's worktree"},
+		{"literal outside symlink takes precedence", "(report(v2))", "", "", "outside this session's worktree"},
+		{"wrapped absolute outside", "(/etc)", "", "", "outside this session's worktree"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, data, readErr := c.ReadFile("s1", tc.input)
+			resolved, resolveErr := c.ResolveFile("s1", tc.input)
+			if tc.wantErr != "" {
+				if readErr == nil || !strings.Contains(readErr.Error(), tc.wantErr) {
+					t.Errorf("ReadFile(%q) error = %v, want %q", tc.input, readErr, tc.wantErr)
+				}
+				if resolveErr == nil || !strings.Contains(resolveErr.Error(), tc.wantErr) {
+					t.Errorf("ResolveFile(%q) error = %v, want %q", tc.input, resolveErr, tc.wantErr)
+				}
+				return
+			}
+			want, err := filepath.EvalSymlinks(filepath.Join(wt, tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if readErr != nil || path != want || string(data) != tc.data {
+				t.Errorf("ReadFile(%q) = %q, %q, %v; want %q, %q", tc.input, path, data, readErr, want, tc.data)
+			}
+			if resolveErr != nil || resolved != want {
+				t.Errorf("ResolveFile(%q) = %q, %v; want %q", tc.input, resolved, resolveErr, want)
+			}
+		})
 	}
 }
 
