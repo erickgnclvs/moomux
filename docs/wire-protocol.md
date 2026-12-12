@@ -984,13 +984,33 @@ Unix socket to that Codex process. The check uses `lsof` on macOS and
 corresponding writer lock. Only top-level user threads from `codex-tui`
 qualify. Codex can record their source as `cli` or `vscode`.
 
-The core reads the marked pane without sending input. A visible session ID
-in the Session tab of `/status` can select a verified writer. Otherwise the
-worktree must have exactly one eligible writer and the pane must show a
-matching message from the current turn. Drafts and suggested prompts do
-not qualify. When the pane needs confirmation, the error
-`cannot verify the saved Codex thread: show /status in Codex` lets clients
-explain this step. Older clients can still return to Terminal.
+The core can identify the conversation without attaching a terminal.
+It reads the marked pane without sending input. A visible session ID in
+the Codex status screen identifies a verified writer. Otherwise automatic
+selection requires a single eligible writer and a matching message from
+the current turn. Drafts and suggested prompts do not qualify.
+
+A client that supports the conversation picker can opt in on every read.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","allow_choices":true}}
+{"result":{"thread":"","more":false,"items":[],"choices":[{"thread":"…","title":"Fix the missing receipt","started_at":"2025-11-01T12:00:00Z"}]}}
+{"method":"CodexMessages","args":{"id":"moomux:a","allow_choices":true,"choice":"…"}}
+```
+
+When automatic selection fails, the core can return one or more eligible
+shared-server writers in `choices`, newest start first. The list contains
+no messages. Each row has a thread ID and may have a title from the local
+session index and a start time from the transcript header. These labels
+never establish identity. Show the list and wait for a user choice, even
+when only one row is present.
+
+Repeat the chosen ID in `choice` on refresh. It can only filter the live
+writers checked again for that request. It cannot override a saved binding,
+an independently held rollout or an exact ID on the status screen. If a
+choice stops qualifying, discard the displayed messages and request the
+list again. Clients that omit `allow_choices` still receive a verification
+error for ambiguous sessions.
 
 A core operator can set `codex_no_daemon = true` in a project's section of
 `config.toml`. A subsequent ordinary create or parked revive for that project
@@ -1001,7 +1021,7 @@ this option with `UpdateProject`.
 All paths require a unique rollout under the core's Codex sessions
 directory with matching metadata ID and worktree. For a live lookup, the
 file must also match the open file found through the process check.
-The core never saves a binding or accepts a thread or path from the client.
+The core never saves a binding or accepts a transcript path from the client.
 There is no attach, resume, send, interrupt or approval action.
 
 The snapshot contains up to 100 complete messages. It accepts legacy
@@ -1009,11 +1029,10 @@ The snapshot contains up to 100 complete messages. It accepts legacy
 `UserMessage` and `AgentMessage` items with a matching thread ID in paginated
 history. It checks the last 4 MiB first. If that window contains no user
 message, it can extend to 16 MiB to recover a question buried by tool output.
-IDs are byte offsets within this thread. A `cut` item has more text in
-Terminal. `more` indicates that the read was bounded. Tool calls, reasoning,
+IDs are byte offsets within this thread. A `cut` item was shortened. `more` indicates that the read was bounded. Tool calls, reasoning,
 images, raw response items and partial writes are omitted.
-An unverifiable thread, a different agent or an older core leaves
-Terminal available. Never substitute another session in the same folder.
+If the core cannot verify a conversation, never substitute another session
+in the same folder.
 
 ### `Conversation`: a Claude session as chat, appended
 

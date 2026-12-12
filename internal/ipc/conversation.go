@@ -58,22 +58,30 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 
 // A saved binding always wins. For ordinary launches without one, resolve
 // the foreground process on each read without changing the session.
-func (s *Server) codexMessages(id string) (chat.CodexPage, error) {
+func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 	for _, sess := range s.Backend.Sessions() {
-		if sess.ID != id {
+		if sess.ID != a.ID {
 			continue
 		}
 		ref := sess.Conversation
 		if sess.Agent != "codex" || sess.Archived || s.RunningAgent == nil || s.RunningAgent(sess.TmuxSession) != "codex" {
 			return chat.CodexPage{}, errors.New("no live Codex session")
 		}
+		if a.Choice != "" && (!a.AllowChoices || ref != nil) {
+			return chat.CodexPage{}, errors.New("selected conversation no longer available")
+		}
 		if ref == nil && s.CodexPane != nil {
 			pane := s.CodexPane(sess.TmuxSession)
 			if pane.Rollout != "" {
+				if a.Choice != "" {
+					return chat.CodexPage{}, errors.New("selected conversation no longer available")
+				}
 				return chat.CodexMessagesForRollout(pane.Rollout, sess.WorktreePath)
 			}
 			if len(pane.Daemon) > 0 {
-				return chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, pane.Screen)
+				return chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
+					Screen: pane.Screen, AllowChoices: a.AllowChoices, Choice: a.Choice,
+				})
 			}
 		}
 		if ref == nil || ref.Agent != "codex" || ref.ID == "" {
