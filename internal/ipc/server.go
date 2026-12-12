@@ -864,6 +864,8 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return Result{Dirty: dirty, Unpushed: unpushed, OK: ok}, nil
 	case "Capture":
 		return Result{Screens: b.Capture(a.IDs)}, nil
+	case "CodexMessages":
+		return s.codexMessages(a.ID)
 	case "ConversationHistory":
 		return s.conversationHistory(a.ID, a.Before)
 	case "SendPrompt":

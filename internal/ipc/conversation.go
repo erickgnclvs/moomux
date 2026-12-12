@@ -56,6 +56,25 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 	return chat.Earlier(path, before)
 }
 
+// The client supplies only a Moomux session ID. Resolve the current pin
+// on each read, including while the terminal is still attached.
+func (s *Server) codexMessages(id string) (chat.CodexPage, error) {
+	for _, sess := range s.Backend.Sessions() {
+		if sess.ID != id {
+			continue
+		}
+		ref := sess.Conversation
+		if sess.Agent != "codex" || sess.Archived || s.RunningAgent == nil || s.RunningAgent(sess.TmuxSession) != "codex" {
+			return chat.CodexPage{}, errors.New("no live Codex session")
+		}
+		if ref == nil || ref.Agent != "codex" || ref.ID == "" {
+			return chat.CodexPage{}, errors.New("no saved Codex thread")
+		}
+		return chat.CodexMessages(ref.ID, sess.WorktreePath)
+	}
+	return chat.CodexPage{}, errors.New("unknown session")
+}
+
 // conversation streams session id's Claude transcript as chat.Frame lines
 // until the client hangs up: an ok line just before the first frame, or one
 // error line and the connection closes. The client writes nothing after its
