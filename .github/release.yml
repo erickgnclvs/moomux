@@ -1,7 +1,7 @@
 # How the release workflow's generate-notes call groups merged PRs. Each PR's
-# title is its line in the release notes, both on GitHub and in the What's New
-# screen (internal/whatsnew); its label decides the heading. Dependabot and
-# docs PRs, and anything labelled `internal`, stay out of it.
+# title is its line in the release notes, both on GitHub and in What's New.
+# scripts/release_notes.sh classifies PRs by title when no category label
+# applies and also excludes PRs with docs titles.
 changelog:
   exclude:
     labels:
