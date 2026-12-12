@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	// backlog is how many of the newest items the first frame carries. A
-	// transcript reaches 24 MB; the client asks for none of the rest.
+	// backlog limits both the opening frame and each older page.
 	backlog = 300
 	// maxText caps one item's text, in bytes. One transcript line has
 	// reached 1.3 MB (a tool result); the cut is marked so a client can say

@@ -3,10 +3,13 @@ package chat
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -30,9 +33,11 @@ var ErrNotClaude = errors.New("chat works with claude sessions only, for now")
 // change. Reset says Items replaces what the client holds rather than
 // extending it; More says older items exist that were not sent.
 type Frame struct {
-	Reset bool   `json:"reset"`
-	More  bool   `json:"more"`
-	Items []Item `json:"items"`
+	Reset  bool   `json:"reset"`
+	More   bool   `json:"more"`
+	Items  []Item `json:"items"`
+	Before string `json:"before,omitempty"`
+	Recap  *Recap `json:"recap,omitempty"`
 }
 
 // Follow streams the transcript resolve names to emit: first a reset with
@@ -51,13 +56,21 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 		return err
 	}
 	var off int64
+	var recap Recap
+	var showRecap bool
 	open := func(p string) error {
-		items, more, end, err := read(p, 0, backlog)
+		recap = Recap{}
+		frame, end, err := read(p, 0, backlog, "", &recap)
 		if err != nil {
 			return err
 		}
 		path, off = p, end
-		return emit(Frame{Reset: true, More: more, Items: items})
+		frame.Reset = true
+		showRecap = frame.More
+		if showRecap {
+			frame.Recap = recap.snapshot()
+		}
+		return emit(frame)
 	}
 	if err := open(path); err != nil {
 		return err
@@ -97,13 +110,16 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 			if fi.Size() == off {
 				continue
 			}
-			items, _, end, err := read(path, off, 0)
+			frame, end, err := read(path, off, 0, "", &recap)
 			if err != nil {
 				return err
 			}
 			off = end
-			if len(items) > 0 {
-				if err := emit(Frame{Items: items}); err != nil {
+			if len(frame.Items) > 0 {
+				if showRecap {
+					frame.Recap = recap.snapshot()
+				}
+				if err := emit(frame); err != nil {
 					return err
 				}
 			}
@@ -111,46 +127,82 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 	}
 }
 
-// read parses the complete lines of path from off on and returns their
-// items, never nil, and the offset just past the last complete line. With
-// keep > 0 only the newest keep items are kept, and more says some were
-// dropped.
+// The transcript path distinguishes forks with identical item IDs. The
+// ordinal also distinguishes repeated IDs, including entries without UUIDs.
+func cursor(path string, ordinal int, id string) string {
+	sum := sha256.Sum256([]byte(path + "\x00" + strconv.Itoa(ordinal) + "\x00" + id))
+	return hex.EncodeToString(sum[:])
+}
+
+// Earlier returns the page strictly before a cursor issued for this transcript.
+// The server resolves path anew. A client cannot choose a file with a cursor.
+func Earlier(path, before string) (Frame, error) {
+	if len(before) != 2*sha256.Size {
+		return Frame{}, errors.New("invalid conversation cursor")
+	}
+	page, _, err := read(path, 0, backlog, before, nil)
+	return page, err
+}
+
+// read parses complete lines from off up to the requested block (or EOF).
+// A positive keep bounds the opening frame and older pages. Appends are
+// uncapped and resume at the byte just past the last complete line.
 //
 // A bufio.Reader and not a Scanner: one line has reached 1.3 MB, past
 // Scanner's default cap, and a line has no upper bound to raise it to.
-func read(path string, off int64, keep int) (items []Item, more bool, end int64, err error) {
+func read(path string, off int64, keep int, before string, recap *Recap) (Frame, int64, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
-		return []Item{}, false, off, nil
+		if before != "" {
+			return Frame{}, off, errHistoryChanged
+		}
+		return Frame{Items: []Item{}}, off, nil
 	}
 	if err != nil {
-		return nil, false, off, err
+		return Frame{}, off, err
 	}
 	defer f.Close()
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return nil, false, off, err
+		return Frame{}, off, err
 	}
 	r := bufio.NewReader(f)
-	items, end = []Item{}, off
+	items, end, count := []Item{}, off, 0
+page:
 	for {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
 			// What is left without a newline is Claude mid-write: the
 			// next read starts at end and gets it whole.
-			if keep > 0 && len(items) > keep {
-				items, more = items[len(items)-keep:], true
+			if before != "" {
+				return Frame{}, off, errHistoryChanged
 			}
-			return items, more, end, nil
+			break
 		}
 		if err != nil {
-			return nil, false, off, err
+			return Frame{}, off, err
 		}
 		end += int64(len(line))
-		items = append(items, Parse(line)...)
-		// Bounded while reading, so a 24 MB transcript never holds more
-		// than 2*keep items.
-		if keep > 0 && len(items) > 2*keep {
-			items, more = slices.Clone(items[len(items)-keep:]), true
+		for _, item := range Parse(line) {
+			if before != "" && cursor(path, count, item.ID) == before {
+				break page
+			}
+			if recap != nil {
+				recap.observe(item)
+			}
+			count++
+			items = append(items, item)
+			if keep > 0 && len(items) > 2*keep {
+				items = slices.Clone(items[len(items)-keep:])
+			}
 		}
 	}
+	frame := Frame{Items: items}
+	if keep > 0 && count > keep {
+		frame.Items = items[len(items)-keep:]
+		frame.More = true
+		frame.Before = cursor(path, count-keep, frame.Items[0].ID)
+	}
+	return frame, end, nil
 }
+
+var errHistoryChanged = errors.New("conversation changed, reopen chat to load earlier messages")

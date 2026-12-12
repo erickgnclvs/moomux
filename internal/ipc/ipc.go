@@ -91,6 +91,8 @@ type Args struct {
 	Ticket  string `json:"ticket,omitempty"`
 	PR      string `json:"pr,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
+	// Before is the opaque cursor from Conversation or ConversationHistory.
+	Before string `json:"before,omitempty"`
 	// Keys is SendKeys': tmux key names a Claude Code menu takes.
 	Keys []string `json:"keys,omitempty"`
 	// Key and Text are SendText's: the menu option that takes typed text,
