@@ -68,6 +68,38 @@ func TestCodexMessages(t *testing.T) {
 	if got := read(true); !strings.Contains(got, "world") || !strings.Contains(got, "\"more\":true") || strings.Count(got, "hello") >= 115 {
 		t.Fatal("expected bounded recent messages")
 	}
+	// A normal launch has no saved pin. Only the rollout held by the live
+	// pane may identify it, even with two threads in the same directory.
+	backend.sessions[0].Conversation = nil
+	read(false)
+	openPath := filepath.Join(folder, "rollout-2025-11-01T14-00-00-"+id+".jsonl")
+	server.CodexRollout = func(name string) string {
+		if name != "tm" {
+			t.Fatal(name)
+		}
+		return openPath
+	}
+	if got := read(true); !strings.Contains(got, "world") || strings.Contains(got, "neighbor") {
+		t.Fatal(got)
+	}
+	if backend.sessions[0].Conversation != nil {
+		t.Fatal("reader changed the session")
+	}
+	original := openPath
+	openPath = filepath.Join(root, filepath.Base(original))
+	if err := os.WriteFile(openPath, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read(false)
+	openPath = original
+	write(id, id, t.TempDir(), ask)
+	read(false)
+	write(id, id, work, ask)
+	agent = "claude"
+	read(false)
+	agent = "codex"
+	backend.sessions[0].Conversation = pin
+	server.CodexRollout = func(string) string { t.Fatal("a saved binding must never fall back"); return "" }
 	write(id, other, work, ask)
 	read(false)
 	write(id, id, t.TempDir(), ask)

@@ -56,8 +56,8 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 	return chat.Earlier(path, before)
 }
 
-// The client supplies only a Moomux session ID. Resolve the current pin
-// on each read, including while the terminal is still attached.
+// A saved binding always wins. For ordinary launches without one, resolve
+// the foreground process on each read without changing the session.
 func (s *Server) codexMessages(id string) (chat.CodexPage, error) {
 	for _, sess := range s.Backend.Sessions() {
 		if sess.ID != id {
@@ -66,6 +66,11 @@ func (s *Server) codexMessages(id string) (chat.CodexPage, error) {
 		ref := sess.Conversation
 		if sess.Agent != "codex" || sess.Archived || s.RunningAgent == nil || s.RunningAgent(sess.TmuxSession) != "codex" {
 			return chat.CodexPage{}, errors.New("no live Codex session")
+		}
+		if ref == nil && s.CodexRollout != nil {
+			if path := s.CodexRollout(sess.TmuxSession); path != "" {
+				return chat.CodexMessagesForRollout(path, sess.WorktreePath)
+			}
 		}
 		if ref == nil || ref.Agent != "codex" || ref.ID == "" {
 			return chat.CodexPage{}, errors.New("no saved Codex thread")

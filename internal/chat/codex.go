@@ -11,12 +11,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 var codexUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 var errUnverified = errors.New("cannot verify the saved Codex thread")
 
-// CodexPage is a bounded snapshot of user and assistant text in a single saved Codex thread.
+// CodexPage is a bounded snapshot of text in a verified Codex thread.
 type CodexPage struct {
 	Thread string `json:"thread"`
 	More   bool   `json:"more"`
@@ -26,6 +27,22 @@ type CodexPage struct {
 // CodexMessages only reads the session's pinned rollout. A directory can
 // contain many threads. Neither mtime nor a matching cwd selects one.
 func CodexMessages(id, cwd string) (CodexPage, error) {
+	return codexMessages(id, cwd, "")
+}
+
+// CodexMessagesForRollout checks that the file found through the live process
+// is the same file we read under the Codex sessions root.
+func CodexMessagesForRollout(path, cwd string) (CodexPage, error) {
+	const idLength = 36
+	name, ok := strings.CutSuffix(filepath.Base(path), ".jsonl")
+	start := len(name) - idLength
+	if !ok || !filepath.IsAbs(path) || !strings.HasPrefix(name, "rollout-") || start < 1 || name[start-1] != '-' {
+		return CodexPage{}, errUnverified
+	}
+	return codexMessages(name[start:], cwd, path)
+}
+
+func codexMessages(id, cwd, livePath string) (CodexPage, error) {
 	if !codexUUID.MatchString(id) || !filepath.IsAbs(cwd) {
 		return CodexPage{}, errUnverified
 	}
@@ -56,6 +73,13 @@ func CodexMessages(id, cwd string) (CodexPage, error) {
 		return CodexPage{}, errUnverified
 	}
 	defer file.Close()
+	if livePath != "" {
+		live, err := os.Stat(livePath)
+		opened, statErr := file.Stat()
+		if err != nil || statErr != nil || !os.SameFile(live, opened) {
+			return CodexPage{}, errUnverified
+		}
+	}
 	// Check metadata on the same descriptor from which messages will be read.
 	var meta struct {
 		Type    string
