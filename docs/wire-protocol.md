@@ -973,16 +973,23 @@ protocol to implement.
 ```
 
 Each request names one Moomux session. The core verifies a running Codex
-pane and an existing Codex pin. It reads only the unique matching rollout
-under the core's Codex sessions directory and checks the metadata ID and
-worktree before returning text. No client-supplied thread or path is used.
+pane. If the session has a stored binding, its exact thread ID is required.
+For a session with no binding, the core checks which rollout the foreground
+Codex process in the agent pane has open. It requires exactly one and never
+saves a link or chooses a thread based on recency. It uses the process's open
+files in /proc on Linux and lsof on macOS.
+
+Both paths require a unique rollout under the core's Codex sessions
+directory with matching metadata ID and worktree. For a live lookup, the
+file must also match the one found through the foreground process.
+No client-supplied thread or path is used.
 There is no attach, resume, send, interrupt or approval action.
 
 The snapshot contains up to 100 recent complete user and agent message
 events in the final 4 MiB. IDs are byte offsets within this thread. A
 `cut` item has more text in Terminal. `more` indicates that the read was
 bounded. Tool calls, reasoning, images and partial writes are omitted.
-A missing or mismatched pin, a different agent or an older core leaves
+An unverifiable thread, a different agent or an older core leaves
 Terminal available. Never substitute another session in the same folder.
 
 ### `Conversation`: a Claude session as chat, appended
