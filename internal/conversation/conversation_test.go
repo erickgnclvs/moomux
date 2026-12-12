@@ -48,6 +48,9 @@ func TestResolveExcludesOldIDsEvenWhenUpdated(t *testing.T) {
 			if agent == "codex" {
 				db = filepath.Join(home, ".codex", "state_5.sqlite")
 				sql(t, db, "CREATE TABLE threads (id TEXT, cwd TEXT);")
+				if err := os.WriteFile(filepath.Join(home, ".codex", "state_0.sqlite"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 				insert = "INSERT INTO threads VALUES (%s," + quote(cwd) + ");"
 			} else {
 				db = filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")

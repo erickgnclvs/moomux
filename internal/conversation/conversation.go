@@ -313,10 +313,16 @@ WHERE json_valid(c.workspace_uris) AND j.value IN (` + strings.Join(uris, ",") +
 	}
 	var ids []string
 	for _, db := range databases {
-		if _, err := os.Stat(db); os.IsNotExist(err) {
+		info, err := os.Stat(db)
+		if os.IsNotExist(err) {
 			continue
-		} else if err != nil {
+		}
+		if err != nil {
 			return nil, err
+		}
+		// An empty Codex state file has no schema or saved threads.
+		if agent == "codex" && info.Mode().IsRegular() && info.Size() == 0 {
+			continue
 		}
 		rows, err := queryIDs(db, query)
 		if err != nil {
