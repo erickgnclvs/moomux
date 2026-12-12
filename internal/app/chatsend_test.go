@@ -186,17 +186,29 @@ func TestSendPromptWaitsForThePasteBeforeEnter(t *testing.T) {
 // Keys go to a menu only: with the input box showing, a digit would type
 // into it and Escape would stop Claude's turn.
 func TestSendKeysNeedsAMenuOnScreen(t *testing.T) {
-	for _, screen := range []string{screenIdle, screenTyped} {
+	for _, screen := range []string{screenIdle, screenTyped, "", "Starting Claude…", "user@host $ ", "❯ Next", "❯ Submit", "1. Details\n❯ Submit"} {
 		a, tm, id := chatApp(t, "")
 		tm.out[captureStyled] = screen
 		err := a.SendKeys(id, []string{"Escape"})
 		if err == nil || !strings.Contains(err.Error(), "menu") {
-			t.Fatalf("err = %v, want it to mention the menu", err)
+			t.Errorf("screen %q: err = %v, want it to mention the menu", screen, err)
 		}
 		for _, c := range tm.calls {
 			if c[0] == "send-keys" {
-				t.Fatalf("pressed keys with no menu open: %q", c)
+				t.Errorf("screen %q: pressed keys with no menu open: %q", screen, c)
 			}
+		}
+	}
+}
+
+func TestSendKeysRecognizesMenuCursors(t *testing.T) {
+	const next = "  1. [✔] Red\n  2. [ ] Green\n❯    Next\n\nEnter to confirm · Esc to cancel\n"
+	const submit = "    1. [ ] Cat\n    2. [ ] Dog\n    3. [✔] Red fox\n  ❯    Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel\n"
+	for _, screen := range []string{screenPerm, screenPlan, next, submit, "\x1b[32m❯ 1. Yes\x1b[0m\n  2. No"} {
+		a, tm, id := chatApp(t, "")
+		tm.out[captureStyled] = screen
+		if err := a.SendKeys(id, []string{"Enter"}); err != nil || enterIndex(tm.calls) < 0 {
+			t.Errorf("screen %q: Enter did not reach the menu: %v", screen, err)
 		}
 	}
 }
@@ -259,13 +271,24 @@ func TestSendTextRefuses(t *testing.T) {
 // Enter goes only to the field showing the answer: a menu that replaced it
 // would take Enter as a pick of its focused option.
 func TestSendTextNeverPressesEnterIntoAnotherMenu(t *testing.T) {
-	a, tm, id := chatApp(t, "")
-	tm.seq = map[string][]string{captureStyled: {screenField, screenPerm}}
-	if err := a.SendText(id, "3", "2 days"); err == nil {
-		t.Fatal("no error")
+	for _, replacement := range []string{screenPerm, "Proceed?\n  1. Yes\n  2. No\n❯ 3. Always allow"} {
+		a, tm, id := chatApp(t, "")
+		tm.seq = map[string][]string{captureStyled: {screenField, replacement}}
+		if err := a.SendText(id, "3", "2 days"); err == nil || enterIndex(tm.calls) >= 0 {
+			t.Errorf("replacement %q: err = %v, calls = %q", replacement, err, tm.calls)
+		}
 	}
-	if enterIndex(tm.calls) >= 0 {
-		t.Fatalf("pressed Enter into the menu: %q", tm.calls)
+}
+
+func TestSendTextWaitsForWholeAnswerInMultiSelect(t *testing.T) {
+	field := func(label string) string { return strings.Replace(screenField, "Type something.", label, 1) }
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {field("[ ] Type something else"), field("[✔] 2"), field("[✔] 2 days")}}
+	if err := a.SendText(id, "3", "2 days"); err != nil {
+		t.Fatal(err)
+	}
+	if tm.seqIdx[captureStyled] != 3 || enterIndex(tm.calls) < 0 {
+		t.Fatalf("expected Enter after the full answer appeared: %q", tm.calls)
 	}
 }
 

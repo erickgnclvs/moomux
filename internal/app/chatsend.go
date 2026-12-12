@@ -24,7 +24,10 @@ var (
 	// option, Tab moves to the next question, Escape cancels.
 	chatKeys = regexp.MustCompile(`^([1-9]|Enter|Escape|Tab|BTab|Up|Down|Space)$`)
 	// menuCursor is the option Claude Code's cursor is on: its digit and label.
-	menuCursor = regexp.MustCompile(`(?m)^\s*❯\s*([1-9])\.\s+(.*?)\s*$`)
+	menuCursor = regexp.MustCompile(`(?m)^[ \t]*❯[ \t]*([1-9])\.[ \t]+(.*?)[ \t]*$`)
+	// The cursor can move below the checkboxes to Next or the final Submit.
+	menuAction = regexp.MustCompile(`(?ms)^[ \t]*[1-9]\.[ \t]+\[.\][ \t]+.*?^[ \t]*❯[ \t]+(Next|Submit)[ \t]*$`)
+	checkbox   = regexp.MustCompile(`^\[.\]\s+`)
 	// emptyField is an option that takes typed text, before any is typed:
 	// a question's "Type something", a plan's "Tell Claude what to change".
 	emptyField = regexp.MustCompile(`^(\[.\]\s+)?(Type something|Tell Claude what to change)`)
@@ -159,13 +162,14 @@ func (a *App) SendKeys(id string, keys []string) error {
 	if err != nil {
 		return err
 	}
-	// Keys go to a menu only: with the input box showing, a digit would type
-	// into it and Escape would stop Claude's turn.
+	// The pane can change after the client's last Capture. A blank screen or a
+	// shell also lacks a prompt box, so require a menu cursor.
 	screen, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
 	if err != nil {
 		return err
 	}
-	if _, ok := promptBox(screen); ok {
+	plain := escape.ReplaceAllString(screen, "")
+	if _, box := promptBox(screen); box || (!menuCursor.MatchString(plain) && !menuAction.MatchString(plain)) {
 		return errors.New("no menu is open in the terminal")
 	}
 	return a.Tmux.SendKeys(s.TmuxSession, keys...)
@@ -240,8 +244,12 @@ func (a *App) SendText(id, key, text string) error {
 	// Enter is its own keypress after a gap (see PasteText), and goes only
 	// to the option showing the answer: a menu that opened since would take
 	// it as a pick of its focused option.
-	if !a.menuCursorOn(s.TmuxSession, key, func(label string) bool { return !emptyField.MatchString(label) }) {
-		return errors.New("the answer is in the terminal's menu but didn't send; press Enter there")
+	// A different menu can have its cursor on the very same digit. A partial
+	// echo of the answer also needs another poll before it is safe to submit.
+	if !a.menuCursorOn(s.TmuxSession, key, func(label string) bool {
+		return label == text || checkbox.ReplaceAllString(label, "") == text
+	}) {
+		return errors.New("couldn't confirm the answer in the menu; check the terminal before submitting")
 	}
 	return a.Tmux.PressEnter(s.TmuxSession)
 }

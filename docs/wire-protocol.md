@@ -978,10 +978,10 @@ protocol to implement.
 {"reset": false, "more": false, "items": [ /* what Claude appended */ ]}
 ```
 
-A read-only chat view of a live Claude session: the core finds the session's
+`Conversation` is a read-only stream. The core finds the live Claude session's
 transcript, sends its newest 300 items, then checks the file every 500 ms and
-sends what was appended. Nothing is ever written to the agent; Attach is
-still the only way to type into it.
+sends what was appended. Chat uses separate requests to send messages,
+answer menus and interrupt a turn, as described below.
 
 Which transcript: Claude's own per-process record,
 `~/.claude/sessions/<pid>.json` (`CLAUDE_CONFIG_DIR` moves it), names the
@@ -1081,7 +1081,7 @@ stops reading is dropped rather than holding a goroutine forever.
 {"err": "a menu is open in the terminal; answer it first"}
 ```
 
-Both reach the Claude Code pane the terminal shows, so chat and terminal
+All four methods reach the Claude Code pane the terminal shows, so chat and terminal
 stay one session. Claude only: one running in the pane now, as the
 `Conversation` stream follows, or a session started with Claude when the pane
 shows no other agent.
@@ -1098,19 +1098,20 @@ Enter as a pick.
 a plan to approve. Each one is a tmux key name from `1`-`9`, `Enter`,
 `Escape`, `Tab`, `BTab`, `Up`, `Down`, `Space`; one to eight per call. In
 Claude Code a digit picks an option at once (in a multi-select question it
-toggles one) and Tab moves to the next question. It refuses while the
-input box shows, where a digit would type and Escape would stop Claude's
-turn. A client reads the menu with `Capture` while the session's state is
-`needs-input`, and again before it sends a key.
+toggles one) and Tab moves to the next question. A client reads the menu
+with `Capture` while the session's state is `needs-input`, and again before
+it sends a key. The core refuses if the input box shows or it cannot find
+the cursor on a numbered option or a multi-select's Next or Submit row.
 
 `SendText` types `text` into the menu option `key` names, the one that takes
 typed text (a question's "Type something", a plan's "Tell Claude what to
 change"), then presses Enter. Only Claude Code's cursor sends typing there,
 so a client first moves the cursor onto that option with `Up`/`Down` (in a
 multi-select a digit only toggles it). The core types only while the cursor
-is on that option and it is still empty, and presses Enter only once the
-option shows the text; otherwise it refuses, since the text's digits would
-pick options elsewhere. `text` is one line of at most 1000 characters.
+is on that option and it is still empty. It presses Enter only once the
+selected option shows the full answer. If the core cannot verify the echo,
+check the terminal before submitting. `text` is one line of at most 1000
+characters.
 
 `Interrupt` stops Claude's turn, the chat's Stop button: it presses Escape
 once, as the terminal's "esc to interrupt" does. It presses only while
@@ -1118,8 +1119,8 @@ Claude Code's footer, below the input box, shows "esc to interrupt";
 otherwise it refuses with `nothing to stop: Claude isn't working` and
 presses nothing, since a second Escape at an idle prompt opens Claude Code's
 rewind list, and in a menu Escape is `SendKeys`' answer. A core older than
-this method answers `unknown method "Interrupt"`, so a client can fall back to
-`SendKeys` there.
+this method answers `unknown method "Interrupt"`. Offer the terminal there,
+since `SendKeys` refuses while the input box shows.
 
 ### What terminates a request
 
