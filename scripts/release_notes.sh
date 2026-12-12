@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes the release notes for <tag> into <dir>:
-#   notes.md     GitHub's generated notes for the tag, grouped by
-#                .github/release.yml: the GitHub release's body.
+#   notes.md     GitHub's generated notes for the tag, with PR title prefixes
+#                filling in categories for unlabeled PRs.
 #   WhatsNew.md  those plus the last nine releases', each under "# vX.Y.Z",
 #                newest first: what the build bakes in (internal/whatsnew).
 #                Every merge is its own release, so an upgrade that skips a
@@ -10,8 +10,52 @@
 set -euo pipefail
 tag=$1 dir=$2
 
+# GitHub selects the merged PRs and applies label-based exclusions and
+# categories. Group the remaining conventional titles without editing the PRs.
 gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-  -f tag_name="$tag" -q .body > "$dir/notes.md"
+  -f tag_name="$tag" -q .body |
+  awk -v heading="## What's Changed" '
+    function section(title) {
+      if (title in entries) {
+        print "### " title
+        printf "%s", entries[title]
+      }
+    }
+    function finish_changes() {
+      if (!category || included) {
+        print heading
+        section("New")
+        section("Fixed")
+        section("Other changes")
+        printf "%s", spacing
+      }
+      in_changes = 0
+    }
+
+    $0 == heading { in_changes = 1; next }
+    in_changes && /^### (New|Fixed|Other changes)$/ {
+      category = substr($0, 5)
+      spacing = ""
+      next
+    }
+    in_changes && category && /^[*-] / {
+      spacing = ""
+      if (/^[*-] docs(\([^)]*\))?!?:/) next
+
+      group = category
+      if (category == "Other changes") {
+        if (/^[*-] feat(\([^)]*\))?!?:/) group = "New"
+        if (/^[*-] fix(\([^)]*\))?!?:/) group = "Fixed"
+      }
+      entries[group] = entries[group] $0 "\n"
+      included = 1
+      next
+    }
+    in_changes && /^[[:space:]]*$/ { spacing = spacing $0 "\n"; next }
+    in_changes { finish_changes() }
+    { print }
+    END { if (in_changes) finish_changes() }
+  ' > "$dir/notes.md"
 {
   echo "# $tag"
   cat "$dir/notes.md"

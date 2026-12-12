@@ -133,6 +133,9 @@ jobs:
       - name: Release version rules
         run: ./scripts/next_version_test.sh
 
+      - name: Release notes
+        run: bash scripts/release_notes_test.sh
+
       # Supply-chain cooldown: no module or tool pin newer than 72h. The
       # same rule dependabot follows, enforced for hand-made bumps too.
       - name: Dependency age
