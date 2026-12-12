@@ -507,7 +507,7 @@ its voice setup note rather than a failed clip (see `Transcribe`).
 
 **Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`, `CheckTmux`,
 `SuggestedProject`, `WorktreeStatus`, `ChangeSummary`, `Capture`, `Diff`,
-`ReadBaseFile`, `Changes`.
+`ReadBaseFile`, `Changes`, `ConversationHistory`.
 
 `CheckTmux` takes no arguments and checks the running tmux server on the core
 host. A successful response contains `result.tmux_mismatches`, a list of
@@ -976,7 +976,7 @@ protocol to implement.
 {"err": "no claude conversation found for this session"}
 
 // then one frame per line, until either side hangs up
-{"reset": true,  "more": true,  "items": [ /* the newest 300 */ ]}
+{"reset": true, "more": true, "before": "…", "recap": {"request": "Fix the retry count", "latest": "Updated the loop", "files": ["queue.go"]}, "items": [ /* the newest 300 */ ]}
 {"reset": false, "more": false, "items": [ /* what Claude appended */ ]}
 ```
 
@@ -1026,6 +1026,32 @@ after `/clear`, or a file that shrank), `reset: false` extends it. `more:
 true` says older items exist that were not sent. `items` is always a list,
 never `null`. A line Claude is halfway through writing is held back until its
 newline arrives, so no item is ever sent half-built.
+
+**Earlier messages.** A truncated opening frame includes an opaque `before`
+cursor. Send it back over a separate pull connection to read up to 300 older
+blocks in chronological order. The first block already on screen is excluded,
+even if the boundary falls in the middle of an entry.
+
+```jsonc
+{"method":"ConversationHistory","args":{"id":"moomux:a","before":"…"}}
+{"result":{"reset":false,"more":false,"items":[ /* preceding blocks */ ]}}
+```
+
+Prepend only the result of this pull. Keep receiving live appends on the
+stream. Every page with `more: true` supplies a new `before`. The oldest
+page omits it. An older core sends `more` without a cursor, so the client
+can still offer Terminal. The core resolves the session afresh for each pull.
+A cursor identifies the transcript path, item ordinal and ID without exposing
+a path or accepting one from the client. A missing boundary or a different
+transcript is an error. Discard any outstanding page on a stream reset.
+
+**Catch up.** When the opening frame omits older messages, the core provides
+a `recap` from the entire transcript. It sends the first user text
+(`request`), latest assistant text (`latest`) and up to three recently
+edited files from successful recorded patches (`files`). Text excerpts
+stop at 280 characters. Empty fields are absent. Current PR checks still
+come from `Watch`. A live recap replaces its predecessor, and loading an
+older page leaves it intact.
 
 An item is one content block of one transcript entry (`internal/chat`,
 `chat.Item`):

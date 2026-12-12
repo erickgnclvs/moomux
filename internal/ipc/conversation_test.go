@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +82,89 @@ func TestConversationStreams(t *testing.T) {
 	readLine(t, r, &f)
 	if !f.Reset || f.More || len(f.Items) != 1 || f.Items[0].Text != "hi" || f.Items[0].ID != "u1:0" {
 		t.Fatalf("frame = %+v, want a reset with the one item", f)
+	}
+}
+
+func TestConversationHistory(t *testing.T) {
+	wt := claudeWorktree(t)
+	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", prompt.EncodeCwd(wt))
+	var log strings.Builder
+	log.WriteString(`{"type":"user","uuid":"ask","message":{"content":"Fix the retry count."}}` + "\n")
+	// The first page splits an entry with two visible blocks and one skipped block.
+	log.WriteString(`{"type":"assistant","uuid":"a","message":{"content":[{"type":"text","text":"one"},{"type":"thinking"},{"type":"text","text":"two"}]}}` + "\n")
+	for i := range 599 {
+		fmt.Fprintf(&log, "{\"type\":\"assistant\",\"uuid\":\"m%d\",\"message\":{\"content\":\"message %d\"}}\n", i, i)
+	}
+	path := filepath.Join(dir, "c1.jsonl")
+	if err := os.WriteFile(path, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := start(t, &fakeBackend{sessions: []session.Session{{ID: "s", WorktreePath: wt, TmuxSession: "moomux-a"}}}, &config.Config{}, nil)
+	_, r := openConversation(t, c, "s")
+	var ack response
+	readLine(t, r, &ack)
+	type page struct {
+		Before string
+		More   bool
+		Items  []chat.Item
+		Recap  struct{ Request, Latest string }
+	}
+	var first page
+	readLine(t, r, &first)
+	if first.Before == "" || !first.More || len(first.Items) != 300 || first.Items[0].ID != "m299:0" {
+		t.Fatalf("opening page has %d items, more=%v before=%q", len(first.Items), first.More, first.Before)
+	}
+	if first.Recap.Request != "Fix the retry count." || first.Recap.Latest != "message 598" {
+		t.Fatalf("recap = %+v", first.Recap)
+	}
+	load := func(id, before string) (page, string) {
+		t.Helper()
+		conn, err := c.dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := json.NewEncoder(conn).Encode(map[string]any{"method": "ConversationHistory", "args": map[string]string{"id": id, "before": before}}); err != nil {
+			t.Fatal(err)
+		}
+		var reply responseOf[page]
+		readLine(t, bufio.NewReader(conn), &reply)
+		return reply.Result, reply.Err
+	}
+	// A live append must not shift either boundary.
+	log.WriteString(`{"type":"assistant","uuid":"new","message":{"content":"New reply"}}` + "\n")
+	if err := os.WriteFile(path, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mid, msg := load("s", first.Before)
+	if msg != "" || !mid.More || mid.Before == "" || len(mid.Items) != 300 || mid.Items[0].ID != "a:2" || mid.Items[299].ID != "m298:0" {
+		t.Fatalf("middle page: %d items, more=%v, err=%q", len(mid.Items), mid.More, msg)
+	}
+	old, msg := load("s", mid.Before)
+	if msg != "" || old.More || old.Before != "" || len(old.Items) != 2 || old.Items[0].ID != "ask:0" || old.Items[1].ID != "a:0" {
+		t.Fatalf("oldest page: %+v err=%q", old, msg)
+	}
+	var appended page
+	readLine(t, r, &appended)
+	if len(appended.Items) != 1 || appended.Items[0].ID != "new:0" || appended.Recap.Latest != "New reply" || appended.Before != "" {
+		t.Fatalf("live append: %+v", appended)
+	}
+	for _, arg := range [][2]string{{"missing", first.Before}, {"s", ""}, {"s", "invalid"}} {
+		if page, msg := load(arg[0], arg[1]); msg == "" || len(page.Items) > 0 {
+			t.Errorf("accepted invalid history request %v", arg)
+		}
+	}
+	// A fork may share all its initial item IDs with the old transcript.
+	if err := os.WriteFile(filepath.Join(dir, "c2.jsonl"), []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "sessions", "42.json")
+	if err := os.WriteFile(record, []byte(`{"pid":42,"sessionId":"c2","cwd":"`+wt+`","updatedAt":2,"tmux":"moomux-a:@1.%1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if page, msg := load("s", first.Before); msg == "" || len(page.Items) > 0 {
+		t.Fatal("cursor crossed into the new conversation")
 	}
 }
 

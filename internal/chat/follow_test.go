@@ -192,6 +192,47 @@ func TestFollowSwitchesConversation(t *testing.T) {
 	}
 }
 
+func TestEarlierRepeatedIDsAndTruncation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.jsonl")
+	var log strings.Builder
+	for i := range backlog + 4 {
+		log.WriteString(say(t, "", fmt.Sprint(i)))
+	}
+	// A partial line must not shift the first page.
+	log.WriteString(`{"type":"assistant"`)
+	appendFile(t, path, log.String())
+	f := next(t, follow(t, fixed(path)))
+	p, err := Earlier(path, f.Before)
+	if err != nil || len(p.Items) != 4 || p.Items[3].Text != "3" || p.More || f.Items[0].Text != "4" {
+		t.Fatalf("page = %+v, %v", p, err)
+	}
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := Earlier(path, f.Before); !errors.Is(err, errHistoryChanged) || len(page.Items) > 0 {
+		t.Fatalf("truncated transcript: %+v, %v", page, err)
+	}
+}
+
+func TestRecapTracksExcerptsAndRecentPatches(t *testing.T) {
+	var recap Recap
+	recap.observe(Item{Role: "user", Kind: "note", Text: "command"})
+	recap.observe(Item{Role: "user", Kind: "text", Text: "initial question"})
+	recap.observe(Item{Role: "user", Kind: "text", Text: "follow up"})
+	recap.observe(Item{Role: "assistant", Kind: "text", Text: strings.Repeat("界", 300)})
+	recap.observe(Item{Kind: "tool_result", Patch: []Patch{{File: "a"}, {File: "b"}, {File: "c"}}})
+	first := recap.snapshot()
+	recap.observe(Item{Kind: "tool_result", Patch: []Patch{{File: "d"}, {File: "b"}}})
+	recap.observe(Item{Kind: "tool_result", Error: true, Patch: []Patch{{File: "failed"}}})
+	recap.observe(Item{Role: "assistant", Kind: "text", Text: "next answer"})
+	if first.Request != "initial question" || first.Latest != strings.Repeat("界", 280)+"…" || strings.Join(first.Files, ",") != "c,b,a" {
+		t.Fatalf("opening recap = %+v", first)
+	}
+	if recap.Latest != "next answer" || strings.Join(recap.Files, ",") != "b,d,c" {
+		t.Fatalf("live recap = %+v", recap)
+	}
+}
+
 func TestFollowKeepsPathOnResolveError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	appendFile(t, path, say(t, "a", "one"))
