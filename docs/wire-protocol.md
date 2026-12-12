@@ -507,7 +507,7 @@ its voice setup note rather than a failed clip (see `Transcribe`).
 
 **Read** — `Config`, `Sessions`, `AgentOptions`, `OpenCodeOptions`, `OpenCodeModels`, `OpenCodeModelCatalog`, `Themes`, `GhosttyConfig`, `CheckTmux`,
 `SuggestedProject`, `WorktreeStatus`, `ChangeSummary`, `Capture`, `Diff`,
-`ReadBaseFile`, `Changes`, `ConversationHistory`.
+`ReadBaseFile`, `Changes`, `ConversationHistory`, `CodexMessages`.
 
 `CheckTmux` takes no arguments and checks the running tmux server on the core
 host. A successful response contains `result.tmux_mismatches`, a list of
@@ -964,6 +964,26 @@ No framing, no length prefixes, no multiplexing: a second thing to say means
 a second connection. That is deliberate, and it is what makes a phone's
 terminal a `receive`/`write` pair of closures over a socket rather than a
 protocol to implement.
+
+### `CodexMessages` (read only)
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a"}}
+{"result":{"thread":"…","more":false,"items":[{"id":"512","role":"assistant","kind":"text","ts":"","text":"Done."}]}}
+```
+
+Each request names one Moomux session. The core verifies a running Codex
+pane and an existing Codex pin. It reads only the unique matching rollout
+under the core's Codex sessions directory and checks the metadata ID and
+worktree before returning text. No client-supplied thread or path is used.
+There is no attach, resume, send, interrupt or approval action.
+
+The snapshot contains up to 100 recent complete user and agent message
+events in the final 4 MiB. IDs are byte offsets within this thread. A
+`cut` item has more text in Terminal. `more` indicates that the read was
+bounded. Tool calls, reasoning, images and partial writes are omitted.
+A missing or mismatched pin, a different agent or an older core leaves
+Terminal available. Never substitute another session in the same folder.
 
 ### `Conversation`: a Claude session as chat, appended
 
