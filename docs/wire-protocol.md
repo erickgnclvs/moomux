@@ -624,7 +624,9 @@ pane an attached client is showing) (an agent that ran
 first that exists wins. A path that does not exist but ends in a compiler or
 grep location — `:42`, `:42:7`, or either with the trailing `:` those tools
 print — is retried with it stripped one piece at a time, so a real file named
-`out:42` still wins over `out:42:7`.
+`out:42` still wins over `out:42:7`. If a parenthesized path is missing, the
+core removes one outer pair and retries the enclosed path with the same rules.
+Location suffixes can appear inside or after the closing parenthesis.
 
 Where a path resolves is not what may be served. After symlinks are resolved,
 the file must be inside the session's worktree, `SaveFile`'s directory, or
