@@ -152,6 +152,10 @@ func TestReviveCodexAndOpenCode(t *testing.T) {
 		}
 		home := t.TempDir()
 		t.Setenv("CODEX_HOME", home)
+		// An empty state file can sit alongside the active Codex database.
+		if err := os.WriteFile(filepath.Join(home, "state_0.sqlite"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		sql(t, filepath.Join(home, "state_5.sqlite"),
 			fmt.Sprintf("CREATE TABLE threads (id TEXT, cwd TEXT); INSERT INTO threads VALUES ('t1', '%s');", s.WorktreePath))
 		if got := launchedCmd(t, a, tm, s.ID); got != "codex resume --last" {
