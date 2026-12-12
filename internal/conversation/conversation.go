@@ -252,6 +252,31 @@ func LatestOpenCode(cwd string) string {
 	return ""
 }
 
+// CodexRolloutID extracts the thread suffix shared by a rollout and its
+// writer lock. Callers still check the full UUID and session metadata.
+func CodexRolloutID(path string) string {
+	const idLength = 36
+	name, ok := strings.CutSuffix(filepath.Base(path), ".jsonl")
+	start := len(name) - idLength
+	if !ok || start <= len("rollout-") || !strings.HasPrefix(name, "rollout-") || name[start-1] != '-' {
+		return ""
+	}
+	return name[start:]
+}
+
+// CodexHome locates both the daemon's process record and its session files.
+// Mixing homes would let a client of one server name another server's files.
+func CodexHome() (string, error) {
+	if root := os.Getenv("CODEX_HOME"); root != "" {
+		return root, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codex"), nil
+}
+
 func claudeDir() (string, error) {
 	if root := os.Getenv("CLAUDE_CONFIG_DIR"); root != "" {
 		return root, nil
@@ -274,17 +299,13 @@ func cwdPaths(cwd string) []string {
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func history(agent, cwd string) ([]string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
 	var databases []string
 	var query string
 	switch agent {
 	case "codex":
-		root := os.Getenv("CODEX_HOME")
-		if root == "" {
-			root = filepath.Join(home, ".codex")
+		root, err := CodexHome()
+		if err != nil {
+			return nil, err
 		}
 		entries, err := os.ReadDir(root)
 		if err != nil && !os.IsNotExist(err) {
@@ -301,6 +322,10 @@ func history(agent, cwd string) ([]string, error) {
 		}
 		query = "SELECT id FROM threads WHERE cwd IN (" + strings.Join(paths, ",") + ")"
 	case "antigravity":
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
 		databases = []string{filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")}
 		var uris []string
 		for _, p := range cwdPaths(cwd) {

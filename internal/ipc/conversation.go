@@ -67,9 +67,13 @@ func (s *Server) codexMessages(id string) (chat.CodexPage, error) {
 		if sess.Agent != "codex" || sess.Archived || s.RunningAgent == nil || s.RunningAgent(sess.TmuxSession) != "codex" {
 			return chat.CodexPage{}, errors.New("no live Codex session")
 		}
-		if ref == nil && s.CodexRollout != nil {
-			if path := s.CodexRollout(sess.TmuxSession); path != "" {
-				return chat.CodexMessagesForRollout(path, sess.WorktreePath)
+		if ref == nil && s.CodexPane != nil {
+			pane := s.CodexPane(sess.TmuxSession)
+			if pane.Rollout != "" {
+				return chat.CodexMessagesForRollout(pane.Rollout, sess.WorktreePath)
+			}
+			if len(pane.Daemon) > 0 {
+				return chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, pane.Screen)
 			}
 		}
 		if ref == nil || ref.Agent != "codex" || ref.ID == "" {

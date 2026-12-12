@@ -973,30 +973,45 @@ protocol to implement.
 ```
 
 Each request names one Moomux session. The core verifies a running Codex
-pane. If the session has a stored binding, its exact thread ID is required.
-For a session with no binding, the core checks which rollout the foreground
-Codex process in the agent pane has open. It requires exactly one and never
-saves a link or chooses a thread based on recency. It uses the process's open
-files in /proc on Linux and lsof on macOS.
+pane. A stored binding takes precedence and requires its exact thread ID.
+For an unbound session, the core first checks for one rollout held by the
+foreground Codex process. Multiple foreground rollouts are ambiguous.
 
-The shared daemon owns its rollouts independently of the foreground pane.
-When the pane provides no identity, the client keeps Terminal available.
+When the foreground client holds no rollout, the core can check the shared
+server. The daemon PID is only a hint. The client must have a connected
+Unix socket to that Codex process. The check uses `lsof` on macOS and
+`/proc` and `ss` on Linux. The server must hold the rollout and its
+corresponding writer lock. Only top-level user threads from `codex-tui`
+qualify. Codex can record their source as `cli` or `vscode`.
+
+The core reads the marked pane without sending input. A visible session ID
+in the Session tab of `/status` can select a verified writer. Otherwise the
+worktree must have exactly one eligible writer and the pane must show a
+matching message from the current turn. Drafts and suggested prompts do
+not qualify. When the pane needs confirmation, the error
+`cannot verify the saved Codex thread: show /status in Codex` lets clients
+explain this step. Older clients can still return to Terminal.
+
 A core operator can set `codex_no_daemon = true` in a project's section of
 `config.toml`. A subsequent ordinary create or parked revive for that project
 adds Codex's `--no-daemon` flag when supported. Codex still selects the same
 resume mode and receives the same session flags. Clients can also change
 this option with `UpdateProject`.
 
-Both paths require a unique rollout under the core's Codex sessions
+All paths require a unique rollout under the core's Codex sessions
 directory with matching metadata ID and worktree. For a live lookup, the
-file must also match the one found through the foreground process.
-No client-supplied thread or path is used.
+file must also match the open file found through the process check.
+The core never saves a binding or accepts a thread or path from the client.
 There is no attach, resume, send, interrupt or approval action.
 
-The snapshot contains up to 100 recent complete user and agent message
-events in the final 4 MiB. IDs are byte offsets within this thread. A
-`cut` item has more text in Terminal. `more` indicates that the read was
-bounded. Tool calls, reasoning, images and partial writes are omitted.
+The snapshot contains up to 100 complete messages. It accepts legacy
+`user_message` and `agent_message` events and the text of completed
+`UserMessage` and `AgentMessage` items with a matching thread ID in paginated
+history. It checks the last 4 MiB first. If that window contains no user
+message, it can extend to 16 MiB to recover a question buried by tool output.
+IDs are byte offsets within this thread. A `cut` item has more text in
+Terminal. `more` indicates that the read was bounded. Tool calls, reasoning,
+images, raw response items and partial writes are omitted.
 An unverifiable thread, a different agent or an older core leaves
 Terminal available. Never substitute another session in the same folder.
 
