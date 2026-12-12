@@ -1302,6 +1302,7 @@ func (a *App) createNamedSession(req session.CreateRequest, name string) (sessio
 	hooksHint := installAgentSupport(agent)
 	trustWorktree(agent, wt)
 	cmd := buildAgentCmd(agent, dangerousVal, req.Model, req.Thinking, req.OpenCodeAgent)
+	cmd, launchHint := applyCodexLaunchPreference(proj, agent, cmd)
 
 	windowName := a.titleName(session.Session{Project: project, Name: name, Ticket: ticket})
 	if err := a.newTmuxSession(tmuxName, wt, agent, cmd, windowName); err != nil {
@@ -1315,7 +1316,7 @@ func (a *App) createNamedSession(req session.CreateRequest, name string) (sessio
 		return session.Session{}, "", fmt.Errorf("tmux new-session: %w", err)
 	}
 	slog.Info("tmux session created", "name", tmuxName)
-	hint := hooksHint
+	hint := JoinHints(hooksHint, launchHint)
 	if !openTerminal {
 		// Nobody is opening a terminal, so the session is only reachable by
 		// hand. Composed here, not by the caller, so that a store-put
@@ -2421,6 +2422,12 @@ func (a *App) EnsureTmux(id string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if s.Conversation == nil {
+			proj, _ := a.project(s.Project)
+			var launchHint string
+			cmd, launchHint = applyCodexLaunchPreference(proj, s.AgentName(), cmd)
+			hooksHint = JoinHints(hooksHint, launchHint)
+		}
 		if err := a.newTmuxSession(s.TmuxSession, s.WorktreePath, s.AgentName(), cmd, a.titleName(s)); err != nil {
 			slog.Error("NewSession failed", "id", id, "tmux_session", s.TmuxSession, "cwd", s.WorktreePath, "err", err)
 			return "", err
@@ -2683,6 +2690,9 @@ func (a *App) UpdateProject(name string, updated config.Project) error {
 	}
 	updated.Repo = config.ExpandHome(updated.Repo)
 	updated.Kind = previous.Kind
+	if updated.CodexNoDaemon == nil {
+		updated.CodexNoDaemon = previous.CodexNoDaemon
+	}
 
 	if updated.NoWorktree != previous.NoWorktree || filepath.Clean(updated.Repo) != filepath.Clean(previous.Repo) {
 		// Existing sessions were created under the old mode and repo: their

@@ -124,15 +124,8 @@ func validateFreshExecutable(agent string) error {
 			return fmt.Errorf("start fresh requires OpenCode v2; upgrade OpenCode first")
 		}
 	}
-	if agent == "codex" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, "--help")
-		cmd.WaitDelay = time.Second
-		help, err := cmd.Output()
-		if err != nil || !strings.Contains(string(help), "--no-daemon") {
-			return fmt.Errorf("start fresh requires Codex with --no-daemon support; upgrade Codex first")
-		}
+	if agent == "codex" && !codexSupportsNoDaemon(bin) {
+		return fmt.Errorf("start fresh requires Codex with --no-daemon support; upgrade Codex first")
 	}
 	return nil
 }
@@ -166,7 +159,7 @@ func (a *App) boundConversationCommand(s session.Session, ref conversation.Refer
 	}
 	if ref.Agent == "codex" {
 		// A shared daemon would have another launch's environment.
-		cmd = strings.Replace(cmd, "codex", "codex --no-daemon", 1)
+		cmd = codexNoDaemonCommand(cmd)
 	}
 	return "env MOOMUX_FRESH_EXE=" + shellQuote(exe) +
 		" MOOMUX_FRESH_STORE=" + shellQuote(store) +

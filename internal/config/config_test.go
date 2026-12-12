@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -357,6 +358,52 @@ func TestCloneCopiesFolders(t *testing.T) {
 	}
 	if _, ok := cfg.Folders["new"]; ok {
 		t.Fatal("adding to the clone's folder map added to the original")
+	}
+}
+
+func TestProjectCodexNoDaemonPersistence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want *bool
+	}{
+		{name: "default"},
+		{name: "enabled", want: new(true)},
+		{name: "disabled", want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{Projects: map[string]Project{"demo": {Repo: "/repo", CodexNoDaemon: tc.want}}}
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := Save(path, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := loaded.Projects["demo"]
+			if (project.CodexNoDaemon == nil) != (tc.want == nil) || (tc.want != nil && *project.CodexNoDaemon != *tc.want) {
+				t.Fatalf("TOML round trip for %s changed the setting", tc.name)
+			}
+			data, err := json.Marshal(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(data, &wire); err != nil {
+				t.Fatal(err)
+			}
+			want, _ := json.Marshal(tc.want)
+			if got := wire["codex_no_daemon"]; string(got) != string(want) {
+				t.Fatalf("wire value = %q, want %s", got, want)
+			}
+			if project.CodexNoDaemon != nil {
+				clone := loaded.Clone()
+				*clone.Projects["demo"].CodexNoDaemon = !*tc.want
+				if *project.CodexNoDaemon != *tc.want {
+					t.Fatal("editing the snapshot changed the original Codex setting")
+				}
+			}
+		})
 	}
 }
 

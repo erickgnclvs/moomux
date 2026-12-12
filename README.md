@@ -265,6 +265,31 @@ For compatibility, moomux also keeps installing legacy Codex custom prompts unde
 
 The chorded keys have plain-letter alternates for keyboards that can't send modifier+special-key chords (mobile terminal clients, terminals without `extended-keys`): `K`/`J` reorder session, `H`/`L` reorder project, `[`/`]` switch project.
 
+## Codex chat
+
+Moomux opens a read-only chat when it can verify the conversation shown
+in Terminal. Codex can run several conversations in a shared background
+server. If Moomux cannot tell which one belongs to the session, you can
+keep working in Terminal.
+
+To give each Codex session its own process, go to **Edit Project** &rarr;
+**More options** and turn on **Run Codex separately**. This applies to new
+sessions and to parked sessions when you reopen them. It leaves running
+sessions alone. **Codex Remote Control is unavailable in separate processes.**
+If the shared server still owns the conversation, Codex may refuse to
+resume it in a separate process.
+
+You can also add the following setting to the project's existing section
+in `~/.config/moomux/config.toml` and restart the core.
+
+```toml
+[projects.example]
+codex_no_daemon = true
+```
+
+This option needs a Codex CLI with `--no-daemon` support. If Moomux cannot
+verify support, it shows a warning and starts Codex as usual.
+
 ## OpenCode
 
 Select **opencode** under **Agent** in the new-session form, or pass
