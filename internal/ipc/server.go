@@ -26,6 +26,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/gitwt"
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/sessionview"
+	"github.com/erickgnclvs/moomux/internal/tmux"
 	"github.com/erickgnclvs/moomux/internal/transcribe"
 	"github.com/erickgnclvs/moomux/internal/tui"
 	"github.com/erickgnclvs/moomux/internal/userscript"
@@ -64,8 +65,8 @@ type Server struct {
 	// now, which the chat follows rather than the one the session was
 	// started with. Optional. tmux.Client.RunningAgent satisfies this.
 	RunningAgent func(tmuxSession string) string
-	// CodexRollout reports the unique transcript held by the live agent pane.
-	CodexRollout func(tmuxSession string) string
+	// CodexPane inspects the live agent without typing into the terminal.
+	CodexPane func(tmuxSession string) tmux.CodexPane
 	// SendPrompt types a message into a Claude session's input box and
 	// submits it; SendKeys presses keys there to answer a menu, and
 	// SendText types the answer into a menu option's own text field, and

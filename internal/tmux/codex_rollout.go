@@ -2,71 +2,113 @@ package tmux
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/erickgnclvs/moomux/internal/conversation"
 )
 
-// CodexRollout returns the one rollout open in the agent pane's foreground
-// Codex process. Shell history, neighboring panes and file ages are irrelevant.
-func (c *Client) CodexRollout(session string) string {
-	return c.codexRollout(session, foregroundRollout)
+// CodexPane describes either a directly held transcript or the writers on
+// the pane's connected server. The server alone cannot identify a chat.
+type CodexPane struct {
+	Rollout string
+	Daemon  []string
+	Screen  string
 }
 
-func (c *Client) codexRollout(session string, lookup func(string) string) string {
-	out, err := c.runAgentPane(session, "display-message", "-p", "-t", agentTarget, "#{pane_pid}")
+func (c *Client) CodexPane(session string) CodexPane {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// The pane PID usually names the shell. Inspect its foreground
+	// process group leader rather than every child of the shell.
+	foreground := func(shell string) string {
+		data, err := exec.CommandContext(ctx, "ps", "-p", shell, "-o", "tpgid=").Output()
+		return checkedPID(string(data), err)
+	}
+	return c.codexPane(session, foreground, func(pid string) CodexPane {
+		return processFiles(ctx, pid).pane(ctx)
+	})
+}
+
+func checkedPID(out string, err error) string {
 	pid := strings.TrimSpace(out)
 	if n, e := strconv.Atoi(pid); err != nil || e != nil || n <= 1 {
 		return ""
 	}
-	return lookup(pid)
+	return pid
 }
 
-// The pane PID is usually the shell. Inspect only its foreground process
-// group leader, and discard the result if the foreground job has changed.
-func foregroundRollout(shell string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	foreground := func() string {
-		data, err := exec.CommandContext(ctx, "ps", "-p", shell, "-o", "tpgid=").Output()
-		pid := strings.TrimSpace(string(data))
-		if n, e := strconv.Atoi(pid); err != nil || e != nil || n <= 1 {
-			return ""
-		}
-		return pid
+func (c *Client) codexPane(session string, foreground func(string) string, lookup func(string) CodexPane) CodexPane {
+	panePID := func() string {
+		return checkedPID(c.runAgentPane(session, "display-message", "-p", "-t", agentTarget, "#{pane_pid}"))
 	}
-	pid := foreground()
+	shell := panePID()
+	if shell == "" {
+		return CodexPane{}
+	}
+	pid := foreground(shell)
 	if pid == "" {
-		return ""
+		return CodexPane{}
 	}
-	var path string
-	if runtime.GOOS == "linux" {
-		path = procCodexRollout(filepath.Join("/proc", pid))
-	} else {
-		out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-F0pcn").Output()
-		if err != nil {
-			return ""
+	pane := lookup(pid)
+	if len(pane.Daemon) > 0 {
+		screen, err := c.CapturePane(session)
+		if err != nil || panePID() != shell {
+			return CodexPane{}
 		}
-		path = parseCodexFiles(string(out))
+		pane.Screen = screen
 	}
-	if path == "" || foreground() != pid {
-		return ""
+	// A command may have exited or been replaced while we were looking
+	// at the server and capturing the screen.
+	if foreground(shell) != pid {
+		return CodexPane{}
 	}
-	return path
+	return pane
 }
 
-func procCodexRollout(dir string) string {
+func (p codexProcess) pane(ctx context.Context) CodexPane {
+	switch len(p.rollouts) {
+	case 1:
+		return CodexPane{Rollout: p.rollouts[0]}
+	case 0:
+		return CodexPane{Daemon: p.sharedRollouts(ctx)}
+	default:
+		return CodexPane{}
+	}
+}
+
+type codexProcess struct {
+	rollouts       []string
+	locks          map[string]bool
+	sockets, peers []string
+}
+
+func processFiles(ctx context.Context, pid string) codexProcess {
+	if runtime.GOOS == "linux" {
+		return procCodexFiles(filepath.Join("/proc", pid))
+	}
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-F0pcftdn").Output()
+	if err != nil {
+		return codexProcess{}
+	}
+	return parseCodexFiles(string(out))
+}
+
+func procCodexFiles(dir string) codexProcess {
 	command, err := os.ReadFile(filepath.Join(dir, "comm"))
 	if err != nil {
-		return ""
+		return codexProcess{}
 	}
 	fds, err := os.ReadDir(filepath.Join(dir, "fd"))
 	if err != nil {
-		return ""
+		return codexProcess{}
 	}
 	var names []string
 	for _, fd := range fds {
@@ -75,42 +117,151 @@ func procCodexRollout(dir string) string {
 			continue // The descriptor closed during the scan.
 		}
 		if err != nil {
-			return ""
+			return codexProcess{}
 		}
 		names = append(names, name)
 	}
-	return singleCodexRollout(strings.TrimSpace(string(command)), names)
+	return codexFiles(strings.TrimSpace(string(command)), names)
 }
 
 // lsof -F0 terminates each field with NUL and each record with a newline.
-func parseCodexFiles(data string) string {
+// A connected Unix client names its peer with -> and the server's device ID.
+func parseCodexFiles(data string) codexProcess {
 	var command string
-	var names []string
-	for field := range strings.SplitSeq(data, "\x00") {
-		field = strings.TrimPrefix(field, "\n")
-		if name, ok := strings.CutPrefix(field, "n"); ok {
+	var names, sockets, peers []string
+	for record := range strings.SplitSeq(data, "\x00\n") {
+		var device, kind, name string
+		for field := range strings.SplitSeq(record, "\x00") {
+			if len(field) < 2 {
+				continue
+			}
+			switch field[0] {
+			case 'c':
+				command = field[1:]
+			case 't':
+				kind = field[1:]
+			case 'd':
+				device = field[1:]
+			case 'n':
+				name = field[1:]
+			}
+		}
+		if kind == "unix" {
+			if strings.HasPrefix(device, "0x") {
+				sockets = append(sockets, device)
+			}
+			if peer, ok := strings.CutPrefix(name, "->"); ok && strings.HasPrefix(peer, "0x") {
+				peers = append(peers, peer)
+			}
+		} else if name != "" {
 			names = append(names, name)
 		}
-		if cmd, ok := strings.CutPrefix(field, "c"); ok {
-			command = cmd
-		}
 	}
-	return singleCodexRollout(command, names)
+	if command != "codex" {
+		return codexProcess{}
+	}
+	p := codexFiles(command, names)
+	p.sockets, p.peers = sockets, peers
+	return p
 }
 
-func singleCodexRollout(command string, names []string) string {
+func codexFiles(command string, names []string) codexProcess {
+	var p codexProcess
 	if command != "codex" {
-		return ""
+		return p
 	}
-	var path string
+	p.locks = make(map[string]bool)
 	for _, name := range names {
-		if !filepath.IsAbs(name) || !strings.HasPrefix(filepath.Base(name), "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+		if id, ok := strings.CutPrefix(name, "socket:["); ok && strings.HasSuffix(id, "]") {
+			p.sockets = append(p.sockets, strings.TrimSuffix(id, "]"))
 			continue
 		}
-		if path != "" && path != name {
-			return ""
+		if !filepath.IsAbs(name) {
+			continue
 		}
-		path = name
+		if strings.HasSuffix(name, ".lock") {
+			p.locks[name] = true
+		}
+		if strings.HasPrefix(filepath.Base(name), "rollout-") && strings.HasSuffix(name, ".jsonl") && !slices.Contains(p.rollouts, name) {
+			p.rollouts = append(p.rollouts, name)
+		}
 	}
-	return path
+	return p
+}
+
+// A stale daemon.pid or an unrelated Codex process must never supply messages.
+// Require a connection from the foreground client to this exact process.
+func (client codexProcess) sharedRollouts(ctx context.Context) []string {
+	if len(client.sockets) == 0 {
+		return nil
+	}
+	home, err := conversation.CodexHome()
+	if err != nil {
+		return nil
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil
+	}
+	pidFile := filepath.Join(home, "app-server-daemon", "daemon.pid")
+	info, err := os.Stat(pidFile)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return nil
+	}
+	data, err := os.ReadFile(pidFile)
+	var daemon struct{ PID int }
+	if err != nil || json.Unmarshal(data, &daemon) != nil || daemon.PID <= 1 {
+		return nil
+	}
+	server := processFiles(ctx, strconv.Itoa(daemon.PID))
+	if runtime.GOOS == "linux" {
+		out, err := exec.CommandContext(ctx, "ss", "-xHn").Output()
+		if err != nil {
+			return nil
+		}
+		client.peers = linuxPeers(string(out), client.sockets)
+	}
+	return client.daemonWriters(server, home)
+}
+
+// Linux exposes socket inodes through /proc, and their connected peer in ss.
+// Either endpoint can appear first. Ignore listeners and non-stream sockets.
+func linuxPeers(data string, sockets []string) []string {
+	var peers []string
+	for line := range strings.SplitSeq(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 8 || f[0] != "u_str" || f[1] != "ESTAB" {
+			continue
+		}
+		if slices.Contains(sockets, f[5]) {
+			peers = append(peers, f[7])
+		}
+		if slices.Contains(sockets, f[7]) {
+			peers = append(peers, f[5])
+		}
+	}
+	return peers
+}
+
+func hasCommonSocket(peers, sockets []string) bool {
+	for _, peer := range peers {
+		if slices.Contains(sockets, peer) {
+			return true
+		}
+	}
+	return false
+}
+
+func (client codexProcess) daemonWriters(server codexProcess, home string) []string {
+	if len(client.rollouts) > 0 || !hasCommonSocket(client.peers, server.sockets) {
+		return nil
+	}
+	var paths []string
+	for _, path := range server.rollouts {
+		id := conversation.CodexRolloutID(path)
+		if id != "" && server.locks[filepath.Join(home, "thread-writer-locks", id+".lock")] {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }

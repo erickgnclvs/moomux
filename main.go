@@ -1388,7 +1388,7 @@ func runServe(args []string) error {
 	srv := &ipc.Server{
 		Backend: a, Config: a.ConfigSnapshot, AgentOptions: a.AgentOptions,
 		Source: buildSource(a, home), PaneCwd: a.Tmux.ActivePaneCwd, Panes: a.Tmux.Panes,
-		RunningAgent: a.Tmux.RunningAgent, CodexRollout: a.Tmux.CodexRollout,
+		RunningAgent: a.Tmux.RunningAgent, CodexPane: a.Tmux.CodexPane,
 		SendPrompt: a.SendPrompt, SendKeys: a.SendKeys, SendText: a.SendText, Interrupt: a.Interrupt, Projects: a,
 	}
 	// The tailnet listener is a second front door onto the same handler, for
