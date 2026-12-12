@@ -261,3 +261,115 @@ func TestCodexDaemonMessages(t *testing.T) {
 		t.Fatal("fell back from an unbound fresh start")
 	}
 }
+
+// A detached app can choose a named conversation without opening a terminal.
+// Only the connected server's current, same-worktree user chats are eligible.
+func TestCodexChatChoices(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	dir := filepath.Join(home, "sessions", "2025", "11", "01")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const one = "019a1234-0000-7000-8000-000000000111"
+	const two = "019a1234-0000-7000-8000-000000000222"
+	const other = "019a1234-0000-7000-8000-000000000333"
+	const child = "019a1234-0000-7000-8000-000000000444"
+	write := func(id, cwd, kind, started, text string) string {
+		t.Helper()
+		header, err := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]string{
+			"id": id, "originator": "codex-tui", "cwd": cwd, "source": "cli", "thread_source": kind, "timestamp": started,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask, err := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]string{"type": "user_message", "message": text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "rollout-example-"+id+".jsonl")
+		if err := os.WriteFile(path, []byte(string(header)+"\n"+string(ask)+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const early = "2025-11-01T01:00:00Z"
+	const later = "2025-11-01T01:00:00.005Z"
+	a := write(one, work, "user", early, "First message body")
+	b := write(two, work, "user", later, "Second message body")
+	outside := write(other, t.TempDir(), "user", later, "Outside message body")
+	sub := write(child, work, "subagent", later, "Child message body")
+	index := `{"id":"` + one + `","thread_name":"Old title"}
+{"id":"` + other + `","thread_name":"Other workspace"}
+{"id":"` + child + `","thread_name":"Child chat"}
+{"id":"` + one + `","thread_name":"Review the upload error"}
+{"id":"` + two + `","thread_name":"Repair the import"}
+{"id":"` + two + `","thread_name":"partial"}`
+	if err := os.WriteFile(filepath.Join(home, "session_index.jsonl"), []byte(index), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{sessions: []session.Session{{ID: "live", Agent: "codex", TmuxSession: "lab", WorktreePath: work}}}
+	pane := tmux.CodexPane{Daemon: []string{a, outside, b, sub}}
+	server := Server{Backend: backend, RunningAgent: func(string) string { return "codex" }, CodexPane: func(string) tmux.CodexPane { return pane }}
+	read := func(choice string, ok bool) string {
+		t.Helper()
+		var args Args
+		raw, err := json.Marshal(map[string]any{"id": "live", "allow_choices": true, "choice": choice})
+		if err != nil || json.Unmarshal(raw, &args) != nil {
+			t.Fatal("invalid request")
+		}
+		result, err := server.dispatch("CodexMessages", args)
+		if (err == nil) != ok {
+			t.Fatalf("selected %q, want success %t, got %v", choice, ok, err)
+		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok && strings.Contains(string(data), "message body") {
+			t.Fatal("a failed choice exposed messages")
+		}
+		return string(data)
+	}
+	if _, err := server.dispatch("CodexMessages", Args{ID: "live", Choice: two}); err == nil {
+		t.Fatal("selecting a conversation requires choice support")
+	}
+	got := read("", true)
+	for _, want := range []string{"choices", "Review the upload error", "Repair the import", early, later} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Index(got, two) >= strings.Index(got, one) {
+		t.Fatal("show the most recently started conversation first, including fractional seconds")
+	}
+	for _, unwanted := range []string{work, other, child, "message body", "Old title", "partial", "Other workspace", "Child chat"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("unexpected %q in %s", unwanted, got)
+		}
+	}
+	if got := read(two, true); !strings.Contains(got, "Second message body") || strings.Contains(got, "First message body") {
+		t.Fatal(got)
+	}
+	read(other, false)
+	read(child, false)
+	read("../*", false)
+	pane.Daemon = []string{a}
+	read(two, false)
+	if got := read("", true); !strings.Contains(got, "Review the upload error") || strings.Contains(got, "First message body") {
+		t.Fatal(got)
+	}
+	if got := read(one, true); !strings.Contains(got, "First message body") {
+		t.Fatal(got)
+	}
+	if backend.sessions[0].Conversation != nil {
+		t.Fatal("reading changed the session's resume target")
+	}
+	pane = tmux.CodexPane{Rollout: a}
+	read(two, false)
+	backend.sessions[0].Conversation = &conversation.Reference{Agent: "codex", ID: one}
+	read(two, false)
+	if !strings.Contains(read("", true), "First message body") {
+		t.Fatal("lost saved thread")
+	}
+}
