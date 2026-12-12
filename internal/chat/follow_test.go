@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -87,6 +88,41 @@ func ids(f Frame) string {
 		s = append(s, it.ID)
 	}
 	return strings.Join(s, ",")
+}
+
+func TestFollowTranscriptKey(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+	line := say(t, "same", "shared message")
+	appendFile(t, a, line)
+	appendFile(t, b, line)
+	first := func(path string) string {
+		var key string
+		stop := errors.New("got reset")
+		err := Follow(t.Context(), fixed(path), func(frame Frame) error {
+			raw, err := json.Marshal(frame)
+			if err != nil {
+				return err
+			}
+			var wire struct {
+				Key string `json:"transcript"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				return err
+			}
+			key = wire.Key
+			return stop
+		})
+		if !errors.Is(err, stop) || key == "" || strings.Contains(key, dir) {
+			t.Fatalf("expected an opaque transcript key, got %q, %v", key, err)
+		}
+		return key
+	}
+	key := first(a)
+	appendFile(t, a, say(t, "later", "new message"))
+	if first(a) != key || first(b) == key {
+		t.Fatal("a reconnect must retain the key and a fork must change it")
+	}
 }
 
 func TestFollowResetThenAppend(t *testing.T) {

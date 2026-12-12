@@ -33,11 +33,12 @@ var ErrNotClaude = errors.New("chat works with claude sessions only, for now")
 // change. Reset says Items replaces what the client holds rather than
 // extending it; More says older items exist that were not sent.
 type Frame struct {
-	Reset  bool   `json:"reset"`
-	More   bool   `json:"more"`
-	Items  []Item `json:"items"`
-	Before string `json:"before,omitempty"`
-	Recap  *Recap `json:"recap,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
+	Reset      bool   `json:"reset"`
+	More       bool   `json:"more"`
+	Items      []Item `json:"items"`
+	Before     string `json:"before,omitempty"`
+	Recap      *Recap `json:"recap,omitempty"`
 }
 
 // Follow streams the transcript resolve names to emit: first a reset with
@@ -65,6 +66,10 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 			return err
 		}
 		path, off = p, end
+		// A fork can share every item ID with its parent. Send a stable opaque
+		// key for local read positions without revealing the transcript path.
+		digest := sha256.Sum256([]byte(p))
+		frame.Transcript = hex.EncodeToString(digest[:])
 		frame.Reset = true
 		showRecap = frame.More
 		if showRecap {

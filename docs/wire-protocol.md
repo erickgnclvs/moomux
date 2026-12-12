@@ -976,7 +976,7 @@ protocol to implement.
 {"err": "no claude conversation found for this session"}
 
 // then one frame per line, until either side hangs up
-{"reset": true, "more": true, "before": "…", "recap": {"request": "Fix the retry count", "latest": "Updated the loop", "files": ["queue.go"]}, "items": [ /* the newest 300 */ ]}
+{"reset": true, "transcript": "…", "more": true, "before": "…", "recap": {"request": "Fix the retry count", "latest": "Updated the loop", "files": ["queue.go"]}, "items": [ /* the newest 300 */ ]}
 {"reset": false, "more": false, "items": [ /* what Claude appended */ ]}
 ```
 
@@ -1026,6 +1026,14 @@ after `/clear`, or a file that shrank), `reset: false` extends it. `more:
 true` says older items exist that were not sent. `items` is always a list,
 never `null`. A line Claude is halfway through writing is held back until its
 newline arrives, so no item is ever sent half-built.
+
+**Recognizing a conversation.** A reset for a Claude transcript carries an
+opaque `transcript` key, even before the first message. It stays the same
+on reconnect and changes on a fork or `/clear`. Scope local reading progress
+to the computer, session and key, then check that the saved item ID still
+occurs exactly once. Appends inherit the key. Clear it on a reset without
+one, including when another agent takes over. Older cores omit this field.
+No request accepts it as a path or cursor.
 
 **Earlier messages.** A truncated opening frame includes an opaque `before`
 cursor. Send it back over a separate pull connection to read up to 300 older
