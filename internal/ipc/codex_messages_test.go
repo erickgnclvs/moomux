@@ -37,17 +37,21 @@ func TestCodexMessages(t *testing.T) {
 	write(id, id, work, ask+hidden+answer)
 	pin := &conversation.Reference{Agent: "codex", ID: id}
 	item := session.Session{ID: "s", TmuxSession: "tm", WorktreePath: work, Agent: "codex", Conversation: pin}
+	neighbor := session.Session{ID: "other", TmuxSession: "other-pane", WorktreePath: work, Agent: "codex"}
 	agent := "codex"
-	backend := &fakeBackend{sessions: []session.Session{item}}
+	backend := &fakeBackend{sessions: []session.Session{item, neighbor}}
 	server := Server{Backend: backend, RunningAgent: func(name string) string {
+		if name == neighbor.TmuxSession {
+			return "codex"
+		}
 		if name != "tm" {
 			t.Fatal(name)
 		}
 		return agent
 	}}
-	read := func(ok bool) string {
+	readSession := func(sessionID string, ok bool) string {
 		t.Helper()
-		reply, err := server.dispatch("CodexMessages", Args{ID: "s"})
+		reply, err := server.dispatch("CodexMessages", Args{ID: sessionID})
 		if (err == nil) != ok {
 			t.Fatalf("allowed=%t, error=%v", ok, err)
 		}
@@ -56,6 +60,10 @@ func TestCodexMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(data)
+	}
+	read := func(ok bool) string {
+		t.Helper()
+		return readSession(item.ID, ok)
 	}
 	if got := read(true); !strings.Contains(got, "hello") || strings.Contains(got, "world") || strings.Contains(got, "neighbor") || strings.Contains(got, "hidden") || strings.Contains(got, work) {
 		t.Fatal(got)
@@ -73,7 +81,11 @@ func TestCodexMessages(t *testing.T) {
 	backend.sessions[0].Conversation = nil
 	read(false)
 	openPath := filepath.Join(folder, "rollout-2025-11-01T14-00-00-"+id+".jsonl")
+	neighborPath := filepath.Join(folder, "rollout-2025-11-01T14-00-00-"+other+".jsonl")
 	server.CodexRollout = func(name string) string {
+		if name == neighbor.TmuxSession {
+			return neighborPath
+		}
 		if name != "tm" {
 			t.Fatal(name)
 		}
@@ -82,6 +94,14 @@ func TestCodexMessages(t *testing.T) {
 	if got := read(true); !strings.Contains(got, "world") || strings.Contains(got, "neighbor") {
 		t.Fatal(got)
 	}
+	if got := readSession(neighbor.ID, true); !strings.Contains(got, "neighbor") || strings.Contains(got, "world") {
+		t.Fatal(got)
+	}
+	// A pane with no uniquely identified rollout cannot borrow its neighbor's.
+	savedNeighborPath := neighborPath
+	neighborPath = ""
+	readSession(neighbor.ID, false)
+	neighborPath = savedNeighborPath
 	if backend.sessions[0].Conversation != nil {
 		t.Fatal("reader changed the session")
 	}

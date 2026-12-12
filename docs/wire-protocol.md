@@ -979,6 +979,14 @@ Codex process in the agent pane has open. It requires exactly one and never
 saves a link or chooses a thread based on recency. It uses the process's open
 files in /proc on Linux and lsof on macOS.
 
+The shared daemon owns its rollouts independently of the foreground pane.
+When the pane provides no identity, the client keeps Terminal available.
+A core operator can set `codex_no_daemon = true` in a project's section of
+`config.toml`. A subsequent ordinary create or parked revive for that project
+adds Codex's `--no-daemon` flag when supported. Codex still selects the same
+resume mode and receives the same session flags. Clients can also change
+this option with `UpdateProject`.
+
 Both paths require a unique rollout under the core's Codex sessions
 directory with matching metadata ID and worktree. For a live lookup, the
 file must also match the one found through the foreground process.
@@ -1491,6 +1499,14 @@ that; over the wire it is still just `ReorderSessions` with the full list.
 
 **Projects** — `AddProject`, `InitProjectAndAdd`, `AddPlainProject`,
 `UpdateProject`, `RemoveProject`, `MoveProject`.
+
+`projects.<name>.codex_no_daemon` reports the project's Codex launch
+preference. `true` opts this project in to running Codex with an embedded
+app server. `false` and `null` leave backend selection to Codex. The key is
+present even when its value is `null`, so clients can distinguish this
+default from an older core that omits the key. In `UpdateProject`, send
+`true` or `false` in `args.proj` to change the setting. An omitted key or
+`null` preserves the current setting.
 
 `RenameProject` takes `name` (the current name) and `new_name`. It renames
 the project in the config and its order, sets `project` on every one of its

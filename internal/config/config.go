@@ -58,6 +58,10 @@ type Project struct {
 	// permission-skipping flag (claude/antigravity:
 	// --dangerously-skip-permissions, codex: --yolo); no-op for opencode.
 	Dangerous bool `toml:"dangerous,omitempty" json:"dangerous,omitempty"`
+	// CodexNoDaemon runs this project's ordinary Codex starts and revives
+	// with an embedded app server. Nil uses Codex's default and lets an older
+	// client omit this field when editing the rest of the project.
+	CodexNoDaemon *bool `toml:"codex_no_daemon,omitempty" json:"codex_no_daemon"`
 	// NoWorktree, when true on a "git" project, keeps every session in Repo
 	// itself instead of giving each one its own worktree/branch — the same
 	// single-folder behavior as a "plain" project, but for a real git repo.
@@ -344,11 +348,16 @@ type Config struct {
 // field: Projects, Order, and Folders (cloning only the Config would leave
 // every copy sharing one folder map with App.Cfg's).
 //
-// The per-project Folders maps used to need the same treatment, walked one
-// by one; folders live in a single global map now and Load nils the
-// per-project ones, so there is nothing left in a Project value to alias.
+// Load clears the legacy per-project Folders map. Copy each project's
+// optional Codex setting so a snapshot can edit it independently.
 func (c Config) Clone() Config {
 	c.Projects = maps.Clone(c.Projects)
+	for name, project := range c.Projects {
+		if project.CodexNoDaemon != nil {
+			project.CodexNoDaemon = new(*project.CodexNoDaemon)
+			c.Projects[name] = project
+		}
+	}
 	c.Order = slices.Clone(c.Order)
 	c.Folders = maps.Clone(c.Folders)
 	c.ExcludedAgents = slices.Clone(c.ExcludedAgents)
