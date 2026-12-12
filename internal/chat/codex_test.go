@@ -143,7 +143,7 @@ func TestCodexDuplicateRollout(t *testing.T) {
 	if _, err := CodexMessagesForRollout(paths[0], work); err == nil {
 		t.Fatal("ambiguous live ID")
 	}
-	if _, err := CodexDaemonMessages(paths, work, ""); err == nil {
+	if _, err := CodexDaemonMessages(paths, work, CodexSelection{}); err == nil {
 		t.Fatal("ambiguous daemon ID")
 	}
 }

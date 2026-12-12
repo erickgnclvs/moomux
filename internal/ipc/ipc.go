@@ -91,6 +91,10 @@ type Args struct {
 	Ticket  string `json:"ticket,omitempty"`
 	PR      string `json:"pr,omitempty"`
 	Prompt  string `json:"prompt,omitempty"`
+	// CodexMessages can offer active conversations in this worktree. Choice
+	// selects one for a read, never for a send, attach or resume.
+	AllowChoices bool   `json:"allow_choices,omitempty"`
+	Choice       string `json:"choice,omitempty"`
 	// Before is the opaque cursor from Conversation or ConversationHistory.
 	Before string `json:"before,omitempty"`
 	// Keys is SendKeys': tmux key names a Claude Code menu takes.
