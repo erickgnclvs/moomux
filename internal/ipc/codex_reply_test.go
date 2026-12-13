@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -180,6 +181,37 @@ func TestCodexReplyWithShadedInput(t *testing.T) {
 	f.request.Choice = replyID
 	if p := f.page(t); p.ReplyToken != "" || p.ReplyBusy || len(p.Items) != 2 {
 		t.Fatal("a manual selection enabled replies")
+	}
+}
+
+func TestCodexReplyChecksWrappedLink(t *testing.T) {
+	f := newReplyFixture(t)
+	file, err := os.OpenFile(f.pane.Daemon[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprintln(file, `{"type":"event_msg","payload":{"type":"agent_message","message":"See [the shared update](https://example.test/community/conversations/comments/12345) for the full result."}}`)
+	file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// At 48 columns, the last part of the URL is on the next row.
+	f.pane.Columns = 48
+	f.pane.CursorY = 5
+	f.pane.Screen = "• See the shared update\n  (https://example.test/community/conversations/\n  comments/12345) for the full result.\n\n\n› Ask Codex to do anything\n\n  ? for shortcuts"
+	request := f.draft(t)
+	f.pane.Columns = 60
+	if p := f.page(t); p.ReplyToken != "" || p.Thread != "" {
+		t.Fatal("removed a space inside the link away from the pane edge")
+	}
+	f.pane.Columns = 48
+	f.pane.Screen = strings.Replace(f.pane.Screen, "12345", "12346", 1)
+	if p := f.page(t); p.ReplyToken != "" || p.Thread != "" || len(p.Choices) != 1 {
+		t.Fatalf("wrong link identified the thread: %+v", p)
+	}
+	if _, err := f.server.dispatch("SendCodexReply", request); err == nil || f.starts.Load() != 0 {
+		t.Fatal("sent after the visible link changed")
 	}
 }
 
