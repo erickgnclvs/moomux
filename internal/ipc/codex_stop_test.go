@@ -64,8 +64,9 @@ func TestCodexStopDiscoveryWire(t *testing.T) {
 }
 
 func TestStopChatTurnWire(t *testing.T) {
-	for _, tc := range []struct{ name, mode, want string }{
+	for _, tc := range []struct{ name, mode, want, flags string }{
 		{name: "accepted", want: "ok"},
+		{name: "accepted while waiting", want: "ok", flags: `["waitingOnApproval"]`},
 		{name: "unknown delivery", mode: "stop-lost", want: "unconfirmed"},
 		{name: "shutdown after admission", mode: "stop-shutdown", want: "unconfirmed"},
 		{name: "refused", mode: "stop-reject"},
@@ -77,6 +78,7 @@ func TestStopChatTurnWire(t *testing.T) {
 				return nil
 			}
 			f.turn.Store("turn-one")
+			f.activeFlags.Store(json.RawMessage(tc.flags))
 			client, _ := serve(t, f.server)
 			token := readStopToken(t, client)
 			f.turn.Store("turn-two")
@@ -226,5 +228,136 @@ func TestStopChatTurnRechecksPane(t *testing.T) {
 	reply := chatWireCall(t, client, stopWireRequest(replyID, token))
 	if reply["err"] == nil || !paneChanged.Load() || f.stops.Load() != 0 {
 		t.Fatalf("accepted Stop after the pane client changed: %v", reply)
+	}
+}
+
+// Codex replaces the input box while a question or approval is open. These
+// captures have either a hidden cursor or one on an approval option.
+const approvalOverlay = "\n    ▸ Running pwd\n\n  Would you like to run the following command?\n\n" +
+	"  Environment: local\n  Reason: Check the current folder.\n\n  $ pwd\n\n" +
+	"› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n" +
+	"  Press enter to confirm or esc to cancel\n"
+
+func TestCodexWaitOverlayWire(t *testing.T) {
+	const prompt = "› Did the two files finish uploading?\n"
+	const input = `["waitingOnUserInput"]`
+	const approval = `["waitingOnApproval"]`
+	narrow := strings.Replace(approvalOverlay, "following command?", "following\n  command?", 1)
+	narrow = strings.Replace(narrow, "to cancel", "to\n  cancel", 1)
+	const request = `{"method":"CodexMessages","args":{"id":"demo","allow_choices":true,"check_reply":true,"check_actions":["stop"]}}`
+	for _, tc := range []struct {
+		name, screen, flags, want string
+		idle, cursorOnOption      bool
+	}{
+		{name: "question", screen: prompt + questionOverlay, flags: input, want: "input"},
+		{name: "wrapped footer", screen: prompt + strings.Replace(questionOverlay, " | esc", "\n  esc", 1), flags: input, want: "input"},
+		{name: "command", screen: prompt + approvalOverlay, flags: approval, want: "approval"},
+		{name: "wrapped command", screen: prompt + narrow, flags: approval, want: "approval"},
+		{name: "wrapped command after completion", screen: prompt + narrow, flags: approval, cursorOnOption: true, idle: true},
+		{name: "visible option", screen: prompt + approvalOverlay, flags: approval, cursorOnOption: true, want: "approval"},
+		{name: "visible option after completion", screen: prompt + approvalOverlay, flags: approval, cursorOnOption: true, idle: true},
+		{name: "visible option with wrong flag", screen: prompt + approvalOverlay, flags: input, cursorOnOption: true},
+		{name: "unsupported approval", screen: prompt + strings.Replace(approvalOverlay, "run the following command", "continue", 1), flags: approval, cursorOnOption: true},
+		{name: "both waits", screen: prompt + approvalOverlay, flags: `["waitingOnUserInput","waitingOnApproval"]`, want: "input"},
+		{name: "no history", screen: questionOverlay, flags: input},
+		{name: "prompt repeated inside approval", screen: strings.Replace(approvalOverlay, "Check the current folder.", prompt, 1), flags: approval, cursorOnOption: true},
+		{name: "other turn", screen: prompt + "\n› Check the other album instead.\n" + questionOverlay, flags: input},
+		{name: "answer only", screen: "• The upload is complete. The two files are ready to review.\n" + approvalOverlay, flags: approval},
+		{name: "different wait", screen: prompt + approvalOverlay, flags: input},
+		{name: "no wait", screen: prompt + questionOverlay, flags: `[]`},
+		{name: "finished", screen: prompt + questionOverlay, flags: input, idle: true},
+		{name: "copied question", screen: prompt + questionOverlay + "\n  Some other screen", flags: input},
+		{name: "prompt in choice", screen: "› Different prompt.\n" + strings.Replace(questionOverlay, "Family", prompt, 1), flags: input},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReplyFixture(t)
+			f.pane.Screen = tc.screen
+			f.pane.CursorY = -1
+			if tc.cursorOnOption {
+				f.pane.CursorY = strings.Count(tc.screen[:strings.Index(tc.screen, "  2. No")], "\n")
+			}
+			f.activeFlags.Store(json.RawMessage(tc.flags))
+			if !tc.idle {
+				f.turn.Store("turn-one")
+			}
+			client, _ := serve(t, f.server)
+			page := chatWireResult(t, chatWireCall(t, client, json.RawMessage(request)))
+			if page["reply_token"] != nil {
+				t.Fatal("offered Send from an overlay", page)
+			}
+			if tc.want == "" {
+				if f.turnReads.Load() != 0 {
+					t.Fatal("listed turns for an unverified overlay")
+				}
+				if page["thread"] != "" || page["choices"] == nil || page["waiting_for"] != nil || page["reply_busy"] != nil || page["actions"] != nil || len(page["items"].([]any)) != 0 {
+					t.Fatalf("unverified overlay bypassed picker: %v", page)
+				}
+				return
+			}
+			if page["thread"] != replyID || page["waiting_for"] != tc.want || page["reply_busy"] != true || page["actions"] == nil || f.statusReads.Load() != 1 {
+				t.Fatalf("expected verified wait with one live read, got %v, reads=%d", page, f.statusReads.Load())
+			}
+			token := page["actions"].(map[string]any)["stop"].(map[string]any)["token"].(string)
+			result := chatWireResult(t, chatWireCall(t, client, stopWireRequest(replyID, token)))
+			if result["ok"] != true || f.stops.Load() != 1 || f.statusReads.Load() != 2 {
+				t.Fatalf("expected one verified Stop: %v", result)
+			}
+		})
+	}
+}
+
+func TestCodexWaitRejectsStaleSend(t *testing.T) {
+	f := newReplyFixture(t)
+	page, err := f.server.codexMessages(f.request)
+	if err != nil || page.ReplyToken == "" {
+		t.Fatalf("missing idle token: %v", err)
+	}
+	// The server is idle but the last approval menu is still visible. Its
+	// selected option and blank borders look like a shaded input box.
+	f.pane.Screen = "› Did the two files finish uploading?\n" + approvalOverlay
+	f.pane.CursorY = strings.Count(f.pane.Screen[:strings.Index(f.pane.Screen, "  2. No")], "\n")
+	client, _ := serve(t, f.server)
+	reply := chatWireCall(t, client, map[string]any{
+		"method": "SendCodexReply",
+		"args":   map[string]string{"id": "demo", "thread": replyID, "token": page.ReplyToken, "prompt": replyText},
+	})
+	if reply["err"] == nil || f.starts.Load() != 0 {
+		t.Fatalf("sent a reply through a stale approval menu: %v", reply)
+	}
+}
+
+func TestStopChatTurnRechecksWait(t *testing.T) {
+	for _, change := range []string{"status", "pane"} {
+		t.Run(change, func(t *testing.T) {
+			f := newReplyFixture(t)
+			f.turn.Store("turn-one")
+			f.activeFlags.Store(json.RawMessage(`["waitingOnUserInput"]`))
+			var changed atomic.Bool
+			f.server.CodexPane = func(string) tmux.CodexPane {
+				pane := f.pane
+				pane.CursorY = -1
+				pane.Screen = "› Did the two files finish uploading?\n"
+				if changed.Load() {
+					pane.Screen += approvalOverlay
+				} else {
+					pane.Screen += questionOverlay
+				}
+				return pane
+			}
+			f.onTurns = func() {
+				if change == "pane" && f.turnReads.Load() == 2 {
+					changed.Store(true)
+				}
+			}
+			client, _ := serve(t, f.server)
+			token := readStopToken(t, client)
+			if change == "status" {
+				f.activeFlags.Store(json.RawMessage(`["waitingOnApproval"]`))
+			}
+			reply := chatWireCall(t, client, stopWireRequest(replyID, token))
+			if reply["err"] == nil || f.stops.Load() != 0 {
+				t.Fatalf("interrupted despite a disagreement between the pane and server: %v", reply)
+			}
+		})
 	}
 }

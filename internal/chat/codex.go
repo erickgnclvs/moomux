@@ -23,6 +23,7 @@ type CodexPage struct {
 	// Only an independent check against the live server can enable the composer.
 	ReplyToken string                `json:"reply_token,omitempty"`
 	ReplyBusy  bool                  `json:"reply_busy,omitempty"`
+	WaitingFor string                `json:"waiting_for,omitempty"`
 	Thread     string                `json:"thread"`
 	Transcript string                `json:"transcript,omitempty"`
 	More       bool                  `json:"more"`
@@ -156,7 +157,7 @@ func (read CodexRead) messages(cwd string, candidates map[string]string, selecti
 		if err != nil {
 			return CodexPage{}, err
 		}
-		if matchPane && !codexPaneMatches(window.items, *selection) {
+		if matchPane && !selection.matches(window.items, thread, read.cursor != nil) {
 			if selection.AllowChoices {
 				return codexChoices(home, matches), nil
 			}

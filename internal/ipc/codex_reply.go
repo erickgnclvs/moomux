@@ -27,22 +27,28 @@ type codexPageTarget struct {
 
 // A picker choice grants read access only. The core must verify the displayed
 // thread independently on the pane's own connected server before mutating it.
-func targetForCodexPage(sess session.Session, pane tmux.CodexPane, page chat.CodexPage) codexPageTarget {
-	if pane.ClientPID == "" || pane.DaemonPID <= 1 || page.Thread == "" || len(page.Items) == 0 {
-		return codexPageTarget{}
+func codexThreadTarget(sess session.Session, pane tmux.CodexPane, thread string) codexserver.Target {
+	if pane.ClientPID == "" || pane.DaemonPID <= 1 || thread == "" {
+		return codexserver.Target{}
 	}
 	for _, file := range pane.Daemon {
-		if conversation.CodexRolloutID(file) != page.Thread {
-			continue
+		if conversation.CodexRolloutID(file) == thread {
+			return codexserver.Target{PID: pane.DaemonPID, Thread: thread, CWD: sess.WorktreePath, Rollout: file}
 		}
-		target := codexserver.Target{PID: pane.DaemonPID, Thread: page.Thread, CWD: sess.WorktreePath, Rollout: file}
-		// A new job, even in the same pane, or a newer message invalidates
-		// the draft's destination. Never put local paths in the wire token.
-		last := page.Items[len(page.Items)-1]
-		token := codexToken(sess.ID, sess.TmuxSession, pane.ClientPID, target, last.ID, last.Role, last.Text)
-		return codexPageTarget{target: target, replyToken: token, sessionID: sess.ID, tmuxSession: sess.TmuxSession, clientPID: pane.ClientPID}
 	}
-	return codexPageTarget{}
+	return codexserver.Target{}
+}
+
+func targetForCodexPage(sess session.Session, pane tmux.CodexPane, page chat.CodexPage) codexPageTarget {
+	target := codexThreadTarget(sess, pane, page.Thread)
+	if target.Thread == "" || len(page.Items) == 0 {
+		return codexPageTarget{}
+	}
+	// A new job, even in the same pane, or a newer message invalidates
+	// the draft's destination. Never put local paths in the wire token.
+	last := page.Items[len(page.Items)-1]
+	token := codexToken(sess.ID, sess.TmuxSession, pane.ClientPID, target, last.ID, last.Role, last.Text)
+	return codexPageTarget{target: target, replyToken: token, sessionID: sess.ID, tmuxSession: sess.TmuxSession, clientPID: pane.ClientPID}
 }
 
 func codexToken(parts ...any) string {
@@ -51,34 +57,54 @@ func codexToken(parts ...any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
-	var observed codexPageTarget
-	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID})
-	if err != nil || observed.replyToken == "" {
-		return page, err
-	}
+func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop bool) (codexserver.ThreadStatus, string, bool) {
 	// A slow, incompatible or absent control socket must not prevent reading.
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	client, err := codexserver.Open(ctx, observed.target)
+	client, err := codexserver.Open(ctx, target)
 	if err != nil {
-		return page, nil
+		return codexserver.ThreadStatus{}, "", false
 	}
 	defer client.Close()
-	state, err := client.Status(ctx)
-	if err != nil {
+	status, err := client.Status(ctx)
+	if err != nil || requiredWait != "" && !status.HasWait(requiredWait) {
+		return codexserver.ThreadStatus{}, "", false
+	}
+	var turn string
+	if status.Active && checkStop {
+		turn, _ = client.ActiveTurn(ctx)
+	}
+	return status, turn, true
+}
+
+func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
+	var observed codexPageTarget
+	var status codexserver.ThreadStatus
+	var turn string
+	var verified bool
+	checkStop := slices.Contains(a.CheckActions, stopAction)
+	// A prompt covering the input box needs the live status before we
+	// display the page. Reuse that check for the draft and Stop.
+	verify := func(target codexserver.Target, requiredWait string) bool {
+		status, turn, verified = codexTurnStatus(target, requiredWait, checkStop)
+		return verified
+	}
+	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID}, verify)
+	if err != nil || observed.replyToken == "" {
+		return page, err
+	}
+	if !verified && !verify(observed.target, "") {
 		return page, nil
 	}
-	if _, pending := s.codexSends.Load(observed.replyToken); pending || state == "active" {
+	if _, pending := s.codexSends.Load(observed.replyToken); pending || status.Active {
 		page.ReplyBusy = true
+		page.WaitingFor = status.WaitReason()
 	} else {
 		page.ReplyToken = observed.replyToken
 	}
-	if state == "active" && slices.Contains(a.CheckActions, stopAction) {
-		if turn, err := client.ActiveTurn(ctx); err == nil && turn != "" {
-			if _, pending := s.codexStops.Load(observed.stopTarget(turn)); !pending {
-				page.Actions = map[string]chat.TurnAction{stopAction: {Token: observed.stopToken(turn)}}
-			}
+	if turn != "" {
+		if _, pending := s.codexStops.Load(observed.stopTarget(turn)); !pending {
+			page.Actions = map[string]chat.TurnAction{stopAction: {Token: observed.stopToken(turn)}}
 		}
 	}
 	return page, nil
@@ -88,7 +114,7 @@ var errCodexChanged = errors.New("can’t verify this Codex conversation. Check 
 
 func (s *Server) checkCodexReply(a Args) (codexserver.Target, error) {
 	var observed codexPageTarget
-	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &observed, chat.CodexRead{})
+	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &observed, chat.CodexRead{}, nil)
 	if err != nil || observed.replyToken == "" || observed.replyToken != a.Token || observed.target.Thread != a.Thread {
 		return codexserver.Target{}, errCodexChanged
 	}

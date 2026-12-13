@@ -113,31 +113,80 @@ func supportsTargetedInterrupt(userAgent string) bool {
 
 func (c *Client) Close() { _ = c.conn.CloseNow() }
 
+// ThreadStatus describes a verified, loaded Codex thread.
+type ThreadStatus struct {
+	Active                            bool
+	waitingOnInput, waitingOnApproval bool
+}
+
+// HasWait matches the prompt shown in the pane. Both flags can be set.
+func (s ThreadStatus) HasWait(reason string) bool {
+	return reason == "input" && s.waitingOnInput || reason == "approval" && s.waitingOnApproval
+}
+
+// WaitReason picks a single hint for display, independent of flag order.
+func (s ThreadStatus) WaitReason() string {
+	switch {
+	case s.waitingOnInput:
+		return "input"
+	case s.waitingOnApproval:
+		return "approval"
+	}
+	return ""
+}
+
 // Status uses thread/read without history or subscriptions. A transcript
 // can exist on disk after the server has unloaded the thread.
-func (c *Client) Status(ctx context.Context) (string, error) {
+func (c *Client) Status(ctx context.Context) (ThreadStatus, error) {
 	var result struct {
 		Thread struct {
 			ID, Path, CWD, Originator string
 			Ephemeral                 bool
-			Status                    struct{ Type string }
+			Status                    struct {
+				Type        string
+				ActiveFlags json.RawMessage
+			}
 		}
 	}
 	params := map[string]any{"threadId": c.target.Thread, "includeTurns": false}
 	if err := c.call(ctx, "thread/read", params, &result); err != nil {
-		return "", ErrUnavailable
+		return ThreadStatus{}, ErrUnavailable
 	}
 	t := result.Thread
 	if t.ID != c.target.Thread || t.Originator != "codex-tui" || t.Ephemeral ||
 		!sameFile(t.CWD, c.target.CWD) || !sameFile(t.Path, c.target.Rollout) {
-		return "", ErrUnavailable
+		return ThreadStatus{}, ErrUnavailable
 	}
 	switch t.Status.Type {
-	case "idle", "active":
-		return t.Status.Type, nil
+	case "idle":
+		return ThreadStatus{}, nil
+	case "active":
+		return activeStatus(t.Status.ActiveFlags), nil
 	default:
-		return "", ErrUnavailable
+		return ThreadStatus{}, ErrUnavailable
 	}
+}
+
+// Flags are optional. An unfamiliar shape or flag leaves the thread status usable.
+func activeStatus(raw json.RawMessage) ThreadStatus {
+	status := ThreadStatus{Active: true}
+	var flags []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &flags) != nil {
+		return status
+	}
+	for _, value := range flags {
+		var flag string
+		if json.Unmarshal(value, &flag) != nil {
+			continue
+		}
+		switch flag {
+		case "waitingOnUserInput":
+			status.waitingOnInput = true
+		case "waitingOnApproval":
+			status.waitingOnApproval = true
+		}
+	}
+	return status
 }
 
 func sameFile(actual, expected string) bool {
@@ -174,19 +223,19 @@ func (c *Client) ActiveTurn(ctx context.Context) (string, error) {
 
 // Interrupt reads the current turn and sends exactly one request for that ID
 // after verify confirms it matches the caller's original target.
-func (c *Client) Interrupt(ctx context.Context, verify func(turnID string) error) error {
+func (c *Client) Interrupt(ctx context.Context, verify func(turnID string, status ThreadStatus) error) error {
 	if !c.targetedInterrupt || verify == nil {
 		return ErrUnavailable
 	}
-	state, err := c.Status(ctx)
-	if err != nil || state != "active" {
+	status, err := c.Status(ctx)
+	if err != nil || !status.Active {
 		return ErrUnavailable
 	}
 	turnID, err := c.ActiveTurn(ctx)
 	if err != nil {
 		return ErrUnavailable
 	}
-	if err := verify(turnID); err != nil {
+	if err := verify(turnID, status); err != nil {
 		return err
 	}
 	if ctx.Err() != nil {
@@ -213,11 +262,11 @@ func (c *Client) Interrupt(ctx context.Context, verify func(turnID string) error
 // Start sends exactly one request. Once the write begins, only an explicit
 // server refusal proves a failed exchange is safe for the user to retry.
 func (c *Client) Start(ctx context.Context, text string) error {
-	state, err := c.Status(ctx)
+	status, err := c.Status(ctx)
 	if err != nil {
 		return err
 	}
-	if state != "idle" {
+	if status.Active {
 		return errors.New("wait for Codex to finish")
 	}
 	var result struct{ Turn struct{ ID string } }

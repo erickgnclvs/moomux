@@ -82,9 +82,9 @@ func TestInterrupt(t *testing.T) {
 				}
 				return script
 			})
-			var verify func(string) error
+			var verify func(string, ThreadStatus) error
 			if test.turn != "" {
-				verify = func(active string) error {
+				verify = func(active string, _ ThreadStatus) error {
 					if active != test.turn {
 						return ErrUnavailable
 					}
@@ -119,7 +119,7 @@ func TestTargetedInterruptSupport(t *testing.T) {
 	if turn, err := client.ActiveTurn(ctx); turn != "" || !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("ActiveTurn on older server = (%q, %v)", turn, err)
 	}
-	if err := client.Interrupt(ctx, func(string) error { return nil }); !errors.Is(err, ErrUnavailable) {
+	if err := client.Interrupt(ctx, func(string, ThreadStatus) error { return nil }); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("Interrupt on older server = %v", err)
 	}
 }

@@ -4,6 +4,7 @@ package ipc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,15 +29,17 @@ const replyID = "019a1234-0000-7000-8000-000000000111"
 const replyText = "Check the two files, please.\nKeep the originals. 🐮"
 
 type replyFixture struct {
-	server    *Server
-	pane      tmux.CodexPane
-	request   Args
-	mode      atomic.Value
-	turn      atomic.Value
-	starts    atomic.Int32
-	turnReads atomic.Int32
-	stops     atomic.Int32
-	onTurns   func()
+	server      *Server
+	pane        tmux.CodexPane
+	request     Args
+	mode        atomic.Value
+	turn        atomic.Value
+	activeFlags atomic.Value
+	statusReads atomic.Int32
+	starts      atomic.Int32
+	turnReads   atomic.Int32
+	stops       atomic.Int32
+	onTurns     func()
 }
 
 // Use a real Unix socket so the peer check and the wire format run together.
@@ -103,6 +106,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 			case "initialized":
 				continue
 			case "thread/read":
+				f.statusReads.Add(1)
 				if !reflect.DeepEqual(req.Params, map[string]any{"threadId": replyID, "includeTurns": false}) {
 					t.Errorf("unexpected read: %v", req.Params)
 					return
@@ -114,7 +118,11 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				if turn != "" {
 					state = "active"
 				}
-				thread := map[string]any{"id": replyID, "path": file, "cwd": work, "originator": "codex-tui", "status": map[string]string{"type": state}}
+				status := map[string]any{"type": state}
+				if flags, _ := f.activeFlags.Load().(json.RawMessage); len(flags) != 0 {
+					status["activeFlags"] = flags
+				}
+				thread := map[string]any{"id": replyID, "path": file, "cwd": work, "originator": "codex-tui", "status": status}
 				switch mode {
 				case "id", "path", "cwd", "originator":
 					thread[mode] = "other"
