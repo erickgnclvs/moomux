@@ -1,6 +1,47 @@
 package chat
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+// These captures end with the cursor on the line above the bottom rule.
+func matchesBoxedInput(items []Item, screen string) bool {
+	return codexPaneMatches(items, screen, strings.Count(screen, "\n")-1)
+}
+
+func TestCodexShadedInput(t *testing.T) {
+	const prompt = "Which upload checks are still running?"
+	const answer = "The second check is still running."
+	const sent = "› " + prompt + "\n\n• " + answer + "\n\n"
+	const shaded = "› Ask Codex to do anything\n\n  ? for shortcuts"
+	items := []Item{{Role: "user", Text: prompt}, {Role: "assistant", Text: answer}}
+	for _, tc := range []struct {
+		name, screen string
+		cursorY      int
+		want         bool
+	}{
+		{"suggestion", sent + shaded, 4, true},
+		{"empty input", sent + "›\n\n  ? for shortcuts", 4, true},
+		{"wrapped draft", sent + "› A long draft that\n  wraps here\n  and here\n\n  ? for shortcuts", 5, true},
+		{"busy turn", "• " + answer + "\n\n• Working\n\n\n" + shaded, 5, true},
+		{"hidden cursor", sent + shaded, -1, false},
+		{"outside pane", sent + shaded, 100, false},
+		{"cut off input", sent + "› Draft", 4, false},
+		{"final newline alone", sent + "› Draft\n", 4, false},
+		{"cursor above actual input", sent + "› Not a draft\n\n• A different answer\n\n" + shaded, 4, false},
+		{"no prompt", sent + "  Not an input\n\n  ? for shortcuts", 4, false},
+		{"mismatched borders", sent + "› Draft\n──────────", 4, false},
+		{"suggestion matches", "• A different answer\n\n› " + prompt + "\n\n  ? for shortcuts", 2, false},
+		{"rules inside a message", sent + "──────────\n› A different question\n──────────\n\n" + shaded, 8, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := codexPaneMatches(items, tc.screen, tc.cursorY); got != tc.want {
+				t.Fatalf("matched %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestCodexPaneMatches(t *testing.T) {
 	const question = "Which test verifies the current conversation?"
@@ -32,25 +73,25 @@ func TestCodexPaneMatches(t *testing.T) {
 		{"no composer", user + "\n\n" + reply, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := codexPaneMatches(items, tc.screen); got != tc.want {
+			if got := matchesBoxedInput(items, tc.screen); got != tc.want {
 				t.Errorf("matched %t", got)
 			}
 		})
 	}
 	const tip = "\n  └ Tip: Start a message with / to autocomplete slash commands."
 	short := []Item{{Role: "user", Text: "Confirm the retry."}, {Role: "assistant", Text: answer}}
-	if !codexPaneMatches(short, "› Confirm the retry.\n\n"+reply+tip+composer) {
+	if !matchesBoxedInput(short, "› Confirm the retry.\n\n"+reply+tip+composer) {
 		t.Error("a Codex tip hid the complete answer to a short follow-up")
 	}
-	if codexPaneMatches(short, "› A different thread.\n\n"+reply+tip+composer) ||
-		codexPaneMatches(short, "› Confirm the retry.\n\n"+reply+"\n  └ More work to do."+composer) ||
-		codexPaneMatches(short, "› Confirm the retry."+tip+composer) {
+	if matchesBoxedInput(short, "› A different thread.\n\n"+reply+tip+composer) ||
+		matchesBoxedInput(short, "› Confirm the retry.\n\n"+reply+"\n  └ More work to do."+composer) ||
+		matchesBoxedInput(short, "› Confirm the retry."+tip+composer) {
 		t.Error("a tip or a partial match identified the wrong chat")
 	}
-	if codexPaneMatches([]Item{{Role: "user", Text: "continue"}}, "› continue"+composer) {
+	if matchesBoxedInput([]Item{{Role: "user", Text: "continue"}}, "› continue"+composer) {
 		t.Fatal("a short acknowledgment matched on its own")
 	}
-	if codexPaneMatches([]Item{{Role: "assistant", Text: answer, Cut: true}}, reply+composer) {
+	if matchesBoxedInput([]Item{{Role: "assistant", Text: answer, Cut: true}}, reply+composer) {
 		t.Fatal("truncated text identified a chat")
 	}
 }
@@ -72,12 +113,12 @@ func TestCodexShortFollowUp(t *testing.T) {
 		{"• Both files are ready\n\n› Continue", false},
 		{"› Continue", false},
 	} {
-		if got := codexPaneMatches(items, tc.screen+composer); got != tc.ok {
+		if got := matchesBoxedInput(items, tc.screen+composer); got != tc.ok {
 			t.Errorf("matched %t on %q", got, tc.screen)
 		}
 	}
 	items[1].Cut = true
-	if codexPaneMatches(items, "• "+previous+"\n\n› Continue"+composer) {
+	if matchesBoxedInput(items, "• "+previous+"\n\n› Continue"+composer) {
 		t.Error("a partial previous answer corroborated a short prompt")
 	}
 }
