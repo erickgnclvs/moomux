@@ -39,7 +39,10 @@ type replyFixture struct {
 	starts      atomic.Int32
 	turnReads   atomic.Int32
 	stops       atomic.Int32
+	steers      atomic.Int32
 	onTurns     func()
+	onStop      func()
+	onSteer     func()
 	question    questionFixture
 }
 
@@ -108,6 +111,9 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				if mode == "older-questions" {
 					response["result"] = map[string]string{"userAgent": "codex_cli_rs/0.177.3 (Linux)"}
 				}
+				if mode == "steer-prerelease" {
+					response["result"] = map[string]string{"userAgent": "codex_cli_rs/0.177.4-beta (Linux)"}
+				}
 			case "initialized":
 				continue
 			case "thread/read":
@@ -147,7 +153,11 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				if mode == "stop-list-error" {
 					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32000, "message": "private detail"}}
 				} else {
-					response["result"] = map[string]any{"data": []map[string]string{{"id": turn, "status": "inProgress"}}, "nextCursor": nil}
+					status := "inProgress"
+					if mode == "steer-completed" {
+						status = "completed"
+					}
+					response["result"] = map[string]any{"data": []map[string]string{{"id": turn, "status": status}}, "nextCursor": nil}
 				}
 			case "thread/resume":
 				if !reflect.DeepEqual(req.Params, map[string]any{"threadId": replyID, "excludeTurns": true}) {
@@ -169,6 +179,9 @@ func newReplyFixture(t *testing.T) *replyFixture {
 					t.Errorf("unexpected interrupt: %v", req.Params)
 					return
 				}
+				if f.onStop != nil {
+					f.onStop()
+				}
 				switch mode {
 				case "stop-lost":
 					return
@@ -176,6 +189,27 @@ func newReplyFixture(t *testing.T) *replyFixture {
 					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32603, "message": "thread shut down before turn interruption completed"}}
 				case "stop-reject":
 					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "private detail"}}
+				}
+			case "turn/steer":
+				number := f.steers.Add(1)
+				expected := func(text string) map[string]any {
+					return map[string]any{"threadId": replyID, "expectedTurnId": turn,
+						"input": []any{map[string]any{"type": "text", "text": text}}}
+				}
+				if turn == "" || !reflect.DeepEqual(req.Params, expected(replyText)) && !reflect.DeepEqual(req.Params, expected(nextSteerText)) {
+					t.Errorf("unexpected steer: %v", req.Params)
+					return
+				}
+				if number == 1 && f.onSteer != nil {
+					f.onSteer()
+				}
+				switch mode {
+				case "steer-lost":
+					return
+				case "steer-refused":
+					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "private detail"}}
+				default:
+					response["result"] = map[string]string{"turnId": turn}
 				}
 			case "turn/start":
 				f.starts.Add(1)

@@ -284,7 +284,10 @@ for reading. Search terms stay on your device.
 
 When Moomux verifies the active conversation on the shared server, you
 can reply directly in Chat. While Codex works, you can draft the next
-message. Apps with Stop support show **Stop** when Moomux can also verify
+message. On a shared Codex server running 0.177.4 or later, compatible
+apps can also send a follow-up to the current turn. If the turn changes,
+review the latest messages before sending again. A question or approval
+pauses follow-ups. Apps with Stop support show **Stop** when Moomux can verify
 the exact turn on Codex 0.171.0 or later. Stopping leaves your draft intact.
 A conversation you select from a list stays read-only.
 

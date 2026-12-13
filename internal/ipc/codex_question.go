@@ -97,7 +97,7 @@ func (s *Server) chatQuestion(a Args, answer bool) (any, error) {
 	}
 	offer := observed.questionToken(turn)
 	verify := func() bool {
-		if _, stopping := s.codexStops.Load(observed.stopTarget(turn)); stopping {
+		if _, pending := s.codexTurnWrites.Load(observed.turnTarget(turn)); pending {
 			return false
 		}
 		current, ok := s.questionTarget(a.ID, a.Thread)

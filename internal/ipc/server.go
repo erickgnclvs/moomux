@@ -100,10 +100,10 @@ type Server struct {
 	// ResizeAttach. Entries go when their connection does.
 	attaches sync.Map // string -> *os.File
 
-	// One send per observed conversation revision, including simultaneous clients.
+	// One new turn per revision, or one copy of a follow-up per active turn.
 	codexSends sync.Map
-	// One stop per verified active turn through the delivery acknowledgement.
-	codexStops sync.Map
+	// Serialize Stop and follow-ups on the same turn across clients.
+	codexTurnWrites sync.Map
 	// Shared across clients and panes for one exact pending question.
 	codexAnswers sync.Map
 
@@ -881,7 +881,9 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 	case "SendCodexReply":
 		return s.sendCodexReply(a)
 	case "StopChatTurn":
-		return s.stopChatTurn(a)
+		return s.writeChatTurn(a, stopAction)
+	case "SteerChatTurn":
+		return s.writeChatTurn(a, steerAction)
 	case "OpenChatQuestion":
 		return s.chatQuestion(a, false)
 	case "AnswerChatQuestion":

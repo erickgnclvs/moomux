@@ -570,7 +570,7 @@ on the connected core. Omit `args` (or send `{}`).
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
 `SendPrompt`, `PendingPrompt`, `SendKeys`, `SendText`, `Interrupt`, `SendCodexReply`,
-`StopChatTurn` (see their sections below).
+`StopChatTurn`, `SteerChatTurn` (see their sections below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -993,6 +993,7 @@ Scope them to the computer, Moomux session, source and transcript or thread.
 | `reply_busy: true` | Preserve the draft and wait for a fresh page. Busy alone grants no action. |
 | `waiting_for` on a verified busy page | Explain what the agent needs. This grants no permission to answer. |
 | `reply_token` on an idle automatic read | Offer Send for that thread and message revision. |
+| `actions.steer.token` on an active automatic read with no wait | Offer Send as a follow-up to this turn only. |
 | `actions.stop.token` on an active automatic read | Offer Stop for that turn. Discard the offer when the page or target changes. |
 | `actions.question.token` on a verified input wait | Offer **Answer here**. Only an explicit choice to open it can join the thread to check the question. |
 | An option from `OpenChatQuestion` | Submit that exact option for that exact pending question. Discard options on disconnect or a change of target. |
@@ -1059,11 +1060,21 @@ An earlier page can use the same visible prompt and its signed history
 cursor. The core checks the file and cursor boundary again. Reading
 history grants no control and needs no live status lookup.
 
-The core compares complete messages. For assistant replies it can also
+The core normally compares complete messages. It skips a recognized
+Codex mode change notice when checking the answer before a short prompt.
+For assistant replies it can also
 match how Codex displays paragraphs, basic Markdown and words split at
 the pane edge. A link label alone cannot stand in for a missing or
 different destination. These checks use the same pane capture and
 require no extra fields from clients.
+
+When a reply scrolls off the top, Codex can pin a one-line preview of the
+latest prompt. Outside a menu, the first row must match the full prompt
+or the exact preview for the pane width with at least 24 prompt characters.
+The preview needs a complete matching answer or the entire visible end of
+the latest saved answer. That ending must span multiple indented rows and
+at least 96 characters, starting at a word boundary. A partial transcript
+item, a preview alone or the contents of the input box cannot qualify.
 
 A client that supports the conversation picker can opt in on every read.
 
@@ -1077,8 +1088,10 @@ When automatic selection fails, the core can return one or more eligible
 shared-server writers in `choices`, newest start first. The list contains
 no messages. Each row has a thread ID and may have a title from the local
 session index and a start time from the transcript header. These labels
-never establish identity. Show the list and wait for a user choice, even
-when only one row is present.
+never establish identity. Never select a row automatically. A client can
+repeat the automatic read without a choice. If the sole candidate is the
+last independently verified chat, it may keep that chat's existing text
+and local draft visible. Drop all actions until verification succeeds.
 
 Repeat the chosen ID in `choice` on refresh. It can only filter the live
 writers checked again for that request. It cannot override a saved binding,
@@ -1170,10 +1183,10 @@ must never construct its own cursor or guess that it reached the start.
 
 ### `SendCodexReply`
 
-A new client can request a reply check on an automatic read. Only offer
-Send for a nonempty `reply_token`. With `reply_busy: true`, allow drafting
-but wait for a fresh token before enabling Send. If neither field is
-present the chat stays read-only. A picker choice, a saved binding or a
+A new client can request a reply check on an automatic read. Starting a
+new turn requires a nonempty `reply_token`. With `reply_busy: true`, allow
+drafting and check separately for an active follow-up offer. If neither
+field is present the chat stays read-only. A picker choice, a saved binding or a
 standalone client without a shared server cannot grant write access.
 
 ```jsonc
@@ -1195,6 +1208,39 @@ but the acknowledgement is missing, the result is `{"unconfirmed":true}`.
 Refresh the transcript in either success or uncertainty. Never retry a send
 automatically. The core rejects repeated sends for the same revision while
 a write is in flight and for 30 seconds after a possible delivery.
+
+### `SteerChatTurn`
+
+An app can add text to a running turn. It must explain that the message
+applies to the current reply and let the user decide when to send it.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","check_reply":true,"check_actions":["stop","question","steer"]}}
+{"result":{"thread":"A","items":[…],"more":false,"reply_busy":true,"actions":{"steer":{"token":"F"},"stop":{"token":"S"}}}}
+{"method":"SteerChatTurn","args":{"id":"moomux:a","thread":"A","token":"F","prompt":"Check the originals too."}}
+{"result":{"ok":true}}
+```
+
+The core shares one live turn lookup across the requested actions. It
+offers a follow-up only on a verified, active thread with an explicitly
+empty list of active flags and a stable Codex server at least 0.177.4.
+Missing or unfamiliar flags, questions and approvals suppress the offer.
+Older clients and cores can continue to draft and wait for an idle turn.
+
+The token binds the action, session, pane client, server, thread, rollout
+and active turn. New assistant text during that turn leaves the token
+valid. The core rechecks the live status, turn and pane before sending
+one `turn/steer` with `expectedTurnId` and plain text to the same peer.
+This never joins the conversation or submits an answer. A wait starting
+during delivery can delay the message until the user resolves the wait.
+The core serializes follow-ups and Stop on that turn across panes.
+
+An acknowledgement must name that exact turn. It can precede the user
+message in the transcript. An explicit rejection lets the app restore
+the draft. Treat missing or contradictory acknowledgements as uncertain.
+The core suppresses identical text for that server, thread and turn for
+30 seconds after a possible delivery. Different text can follow. Never
+retry automatically, queue a message locally or fall back to `SendCodexReply`.
 
 ### `StopChatTurn`
 

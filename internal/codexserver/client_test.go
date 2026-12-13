@@ -194,6 +194,7 @@ func testClient(t *testing.T, exchanges func(Target) []exchange) (*Client, conte
 				`{"method":"turn/started"}`,
 				fmt.Sprintf(`{"id":"%d","result":{}}`, request.ID),
 				`{"id":"question","method":"item/tool/requestUserInput","params":{}}`,
+				fmt.Sprintf(`{"id":%d,"method":"item/tool/requestUserInput","params":{}}`, request.ID),
 				fmt.Sprintf(`{"id":%d,"result":{}}`, request.ID-1),
 				fmt.Sprintf(`{"id":%d,%s}`, request.ID, want.response),
 			}
@@ -220,4 +221,103 @@ func testClient(t *testing.T, exchanges func(Target) []exchange) (*Client, conte
 		<-done
 	})
 	return client, ctx
+}
+
+func TestSteeringCapability(t *testing.T) {
+	for _, tt := range []struct {
+		name, version, state, flags string
+		want                        bool
+	}{
+		{"supported", "0.177.4", "active", `[]`, true},
+		{"newer", "0.178.0", "active", `[]`, true},
+		{"older", "0.177.3", "active", `[]`, false},
+		{"prerelease", "0.177.4-alpha.1", "active", `[]`, false},
+		{"idle", "0.177.4", "idle", `[]`, false},
+		{"active flags missing", "0.177.4", "active", "", false},
+		{"active flags null", "0.177.4", "active", `null`, false},
+		{"active flags malformed", "0.177.4", "active", `{}`, false},
+		{"unknown flag", "0.177.4", "active", `["futureWait"]`, false},
+		{"question", "0.177.4", "active", `["waitingOnUserInput"]`, false},
+		{"approval", "0.177.4", "active", `["waitingOnApproval"]`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, ctx := testClient(t, func(target Target) []exchange {
+				return []exchange{steeringStatus(target, tt.state, tt.flags)}
+			})
+			client.steeringSupported = supportsTurnSteering("codex_cli_rs/" + tt.version + " (Linux)")
+			status, err := client.Status(ctx)
+			if err != nil || status.CanSteer != tt.want || status.Active != (tt.state == "active") {
+				t.Fatalf("Status = (%+v, %v), want CanSteer %v and state %s", status, err, tt.want, tt.state)
+			}
+		})
+	}
+}
+
+func TestSteer(t *testing.T) {
+	const prompt = "Check the fixture label.\nKeep the sample."
+	for _, tt := range []struct {
+		name, version, flags, latest, receipt string
+		want                                  error
+	}{
+		{"same turn", "0.177.4", `[]`, activeTurnPage, `"result":{"turnId":"turn-a"}`, nil},
+		{"authoritative refusal", "0.177.4", `[]`, activeTurnPage, rejection, ErrRejected},
+		{"unknown method", "0.177.4", `[]`, activeTurnPage, `"error":{"code":-32601,"message":"unknown method"}`, ErrRejected},
+		{"wrong turn receipt", "0.177.4", `[]`, activeTurnPage, `"result":{"turnId":"turn-b"}`, ErrUncertain},
+		{"contradictory turn receipt", "0.177.4", `[]`, activeTurnPage, `"result":{"turnId":"turn-b","turnId":"turn-a"}`, ErrUncertain},
+		{"case-aliased turn receipt", "0.177.4", `[]`, activeTurnPage, `"result":{"TurnID":"turn-b","turnId":"turn-a"}`, ErrUncertain},
+		{"duplicate response ID", "0.177.4", `[]`, activeTurnPage, `"id":3,"result":{"turnId":"turn-a"}`, ErrUncertain},
+		{"case-aliased response ID", "0.177.4", `[]`, activeTurnPage, `"ID":3,"result":{"turnId":"turn-a"}`, ErrUncertain},
+		{"duplicate result", "0.177.4", `[]`, activeTurnPage, `"result":{"turnId":"turn-b"},"result":{"turnId":"turn-a"}`, ErrUncertain},
+		{"case-aliased result", "0.177.4", `[]`, activeTurnPage, `"Result":{"turnId":"turn-b"},"result":{"turnId":"turn-a"}`, ErrUncertain},
+		{"case-aliased error", "0.177.4", `[]`, activeTurnPage, `"Error":{"code":-32600,"message":"rejected"}`, ErrUncertain},
+		{"duplicate error code", "0.177.4", `[]`, activeTurnPage, `"error":{"code":-32603,"code":-32600,"message":"rejected"}`, ErrUncertain},
+		{"case-aliased error code", "0.177.4", `[]`, activeTurnPage, `"error":{"CODE":-32603,"code":-32600,"message":"rejected"}`, ErrUncertain},
+		{"duplicate error message", "0.177.4", `[]`, activeTurnPage, `"error":{"code":-32600,"message":"internal failure","message":"rejected"}`, ErrUncertain},
+		{"result with error", "0.177.4", `[]`, activeTurnPage, `"error":null,"result":{"turnId":"turn-a"}`, ErrUncertain},
+		{"missing turn receipt", "0.177.4", `[]`, activeTurnPage, `"result":{}`, ErrUncertain},
+		{"lost receipt", "0.177.4", `[]`, activeTurnPage, "disconnect", ErrUncertain},
+		{"internal error after admission", "0.177.4", `[]`, activeTurnPage, `"error":{"code":-32603,"message":"internal error"}`, ErrUncertain},
+		{"stale target", "0.177.4", `[]`, strings.ReplaceAll(activeTurnPage, "turn-a", "turn-b"), "", ErrUnavailable},
+		{"waiting", "0.177.4", `["waitingOnUserInput"]`, "", "", ErrUnavailable},
+		{"older server", "0.177.3", "", "", "", ErrUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, ctx := testClient(t, func(target Target) []exchange {
+				var script []exchange
+				if tt.flags != "" {
+					script = append(script, steeringStatus(target, "active", tt.flags))
+				}
+				if tt.latest != "" {
+					script = append(script, turnList(tt.latest))
+				}
+				if tt.receipt != "" {
+					script = append(script, exchange{"turn/steer", map[string]any{
+						"threadId": "thread", "expectedTurnId": "turn-a",
+						"input": []any{map[string]any{"type": "text", "text": prompt}},
+					}, tt.receipt})
+				}
+				return script
+			})
+			client.steeringSupported = supportsTurnSteering("codex_cli_rs/" + tt.version)
+			checked := false
+			err := client.Steer(ctx, prompt, func(turn string, status ThreadStatus) error {
+				checked = true
+				if !status.Active || !status.CanSteer || turn != "turn-a" {
+					return ErrUnavailable
+				}
+				return nil
+			})
+			if !errors.Is(err, tt.want) || checked != (tt.latest != "") {
+				t.Fatalf("Steer = %v, verified = %v. Want %v, verified = %v", err, checked, tt.want, tt.latest != "")
+			}
+		})
+	}
+}
+
+func steeringStatus(target Target, state, flags string) exchange {
+	read := threadRead(target, state)
+	if flags != "" {
+		read.response = strings.Replace(read.response, `"status":{"type":`, `"status":{"activeFlags":`+flags+`,"type":`, 1)
+	}
+	return read
 }

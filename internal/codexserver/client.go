@@ -30,6 +30,7 @@ type Client struct {
 	target             Target
 	requestID          uint64
 	targetedInterrupt  bool
+	steeringSupported  bool
 	questionsSupported bool
 	question           *questionJoin
 }
@@ -39,6 +40,8 @@ var (
 	ErrRejected    = errors.New("request declined by Codex")
 	ErrUncertain   = errors.New("delivery to Codex unconfirmed")
 )
+
+const steerMethod = "turn/steer"
 
 type rpcError int
 
@@ -86,6 +89,7 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 	var identity struct{ UserAgent string }
 	if json.Unmarshal(initialized, &identity) == nil {
 		c.targetedInterrupt = supportsTargetedInterrupt(identity.UserAgent)
+		c.steeringSupported = supportsTurnSteering(identity.UserAgent)
 		c.questionsSupported = supportsQuestions(identity.UserAgent)
 	}
 	return c, nil
@@ -96,6 +100,13 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 func supportsTargetedInterrupt(userAgent string) bool {
 	version, ok := stableVersion(userAgent)
 	return ok && (version[0] > 0 || version[1] >= 171)
+}
+
+// Codex 0.177.4 supports targeted steering from an initialized connection
+// to the local daemon without joining the thread.
+func supportsTurnSteering(userAgent string) bool {
+	version, ok := stableVersion(userAgent)
+	return ok && (version[0] > 0 || version[1] > 177 || version[1] == 177 && version[2] >= 4)
 }
 
 func stableVersion(userAgent string) ([3]uint64, bool) {
@@ -124,6 +135,7 @@ func (c *Client) Close() { _ = c.conn.CloseNow() }
 // ThreadStatus describes a verified, loaded Codex thread.
 type ThreadStatus struct {
 	Active                            bool
+	CanSteer                          bool
 	CanOpenQuestion                   bool
 	waitingOnInput, waitingOnApproval bool
 }
@@ -155,7 +167,7 @@ func (c *Client) Status(ctx context.Context) (ThreadStatus, error) {
 	case "idle":
 		return ThreadStatus{}, nil
 	case "active":
-		status := activeStatus(t.Status.ActiveFlags)
+		status := activeStatus(t.Status.ActiveFlags, c.steeringSupported)
 		// Optional flags can inform the UI. Only an unambiguous input
 		// wait on a supported server permits an explicit question lookup.
 		status.CanOpenQuestion = c.SupportsQuestions() && inputOnly(t.Status)
@@ -191,12 +203,14 @@ func (c *Client) matchesThread(t serverThread) bool {
 }
 
 // Flags are optional. An unfamiliar shape or flag leaves the thread status usable.
-func activeStatus(raw json.RawMessage) ThreadStatus {
+func activeStatus(raw json.RawMessage, steeringSupported bool) ThreadStatus {
 	status := ThreadStatus{Active: true}
 	var flags []json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &flags) != nil {
 		return status
 	}
+	// A missing or null array leaves the wait status unknown.
+	status.CanSteer = steeringSupported && flags != nil && len(flags) == 0
 	for _, value := range flags {
 		var flag string
 		if json.Unmarshal(value, &flag) != nil {
@@ -225,7 +239,7 @@ func sameFile(actual, expected string) bool {
 }
 
 // ActiveTurn reads the newest turn's identity after Status has verified the
-// thread and reported it active. Missing live history grants no Stop action.
+// thread and reported it active. Missing live history grants no turn action.
 func (c *Client) ActiveTurn(ctx context.Context) (string, error) {
 	if !c.targetedInterrupt {
 		return "", ErrUnavailable
@@ -267,16 +281,59 @@ func (c *Client) Interrupt(ctx context.Context, verify func(turnID string, statu
 	params := map[string]string{"threadId": c.target.Thread, "turnId": turnID}
 	var receipt struct{}
 	err = c.call(ctx, "turn/interrupt", params, &receipt)
-	// Codex can report an internal error after admitting an interrupt, for
-	// example when its thread shuts down before publishing a terminal event.
-	var refused rpcError
-	if errors.As(err, &refused) {
-		switch refused {
-		case -32600, -32601, -32602: // Invalid request, unknown method, invalid params.
-			return ErrRejected
-		}
+	if declinedTurnAction(err) {
+		return ErrRejected
 	}
 	if err != nil {
+		return ErrUncertain
+	}
+	return nil
+}
+
+// An internal error can follow admission of a turn action.
+func declinedTurnAction(err error) bool {
+	var refused rpcError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused {
+	case -32600, -32601, -32602: // Invalid request, unknown method, invalid params.
+		return true
+	}
+	return false
+}
+
+// Steer sends one message to the verified active turn. Its receipt confirms
+// admission. The message can appear in the transcript later.
+func (c *Client) Steer(ctx context.Context, prompt string, verify func(turnID string, status ThreadStatus) error) error {
+	if !c.steeringSupported || verify == nil {
+		return ErrUnavailable
+	}
+	status, err := c.Status(ctx)
+	if err != nil || !status.CanSteer {
+		return ErrUnavailable
+	}
+	turnID, err := c.ActiveTurn(ctx)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if err := verify(turnID, status); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	params := map[string]any{
+		"threadId": c.target.Thread, "expectedTurnId": turnID,
+		"input": []map[string]string{{"type": "text", "text": prompt}},
+	}
+	var receipt json.RawMessage
+	err = c.call(ctx, steerMethod, params, &receipt)
+	if declinedTurnAction(err) {
+		return ErrRejected
+	}
+	fields := uniqueFields(receipt)
+	if err != nil || !exactFieldNames(fields, "turnId") || readString(fields["turnId"]) != turnID {
 		return ErrUncertain
 	}
 	return nil
@@ -318,8 +375,19 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		if err != nil {
 			return err
 		}
-		if len(msg.Method) != 0 || string(msg.ID) != id {
+		if string(msg.ID) != id {
 			continue
+		}
+		if len(msg.Method) != 0 {
+			// Reverse requests can use the same numeric ID. A message
+			// that also carries an outcome cannot confirm this write.
+			if method == steerMethod && (len(msg.Result) != 0 || len(msg.Error) != 0) {
+				return ErrUnavailable
+			}
+			continue
+		}
+		if method == steerMethod && !validSteerReply(msg) {
+			return ErrUnavailable
 		}
 		if len(msg.Error) != 0 && string(msg.Error) != "null" {
 			var refusal struct {
@@ -341,6 +409,30 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 	}
 }
 
+func validSteerReply(msg rpcMessage) bool {
+	if !exactFieldNames(uniqueFields(msg.raw), "jsonrpc", "id", "method", "params", "result", "error") {
+		return false
+	}
+	return len(msg.Error) == 0 || len(msg.Result) == 0 &&
+		exactFieldNames(uniqueFields(msg.Error), "code", "message", "data")
+}
+
+// The decoder accepts case-insensitive struct fields. A receipt must use
+// the exact protocol spelling for the fields we interpret.
+func exactFieldNames(fields map[string]json.RawMessage, names ...string) bool {
+	if fields == nil {
+		return false
+	}
+	for field := range fields {
+		for _, name := range names {
+			if field != name && strings.EqualFold(field, name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type rpcMessage struct {
 	ID     json.RawMessage
 	Method json.RawMessage
@@ -352,17 +444,16 @@ type rpcMessage struct {
 
 func (c *Client) read(ctx context.Context) (rpcMessage, error) {
 	var msg rpcMessage
-	if c.question == nil {
-		err := wsjson.Read(ctx, c.conn, &msg)
-		return msg, err
-	}
 	if err := wsjson.Read(ctx, c.conn, &msg.raw); err != nil {
 		return msg, err
 	}
-	if json.Unmarshal(msg.raw, &msg) != nil {
-		return msg, ErrUnavailable
+	if err := json.Unmarshal(msg.raw, &msg); err != nil {
+		if c.question != nil {
+			return msg, ErrUnavailable
+		}
+		return msg, err
 	}
-	if len(msg.Method) > 0 {
+	if c.question != nil && len(msg.Method) > 0 {
 		c.observeQuestion(msg)
 	}
 	return msg, nil
