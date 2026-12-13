@@ -1,4 +1,4 @@
-// Package codexserver submits plain text to an already loaded Codex thread.
+// Package codexserver controls an already loaded Codex thread.
 // It never starts a server, resumes a thread or changes its permissions.
 package codexserver
 
@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -24,15 +26,22 @@ type Target struct {
 }
 
 type Client struct {
-	conn   *websocket.Conn
-	target Target
+	conn              *websocket.Conn
+	target            Target
+	requestID         uint64
+	targetedInterrupt bool
 }
 
 var (
 	ErrUnavailable = errors.New("cannot verify this Codex conversation")
-	ErrRejected    = errors.New("message declined by Codex")
+	ErrRejected    = errors.New("request declined by Codex")
 	ErrUncertain   = errors.New("delivery to Codex unconfirmed")
 )
+
+type rpcError int
+
+func (rpcError) Error() string { return ErrRejected.Error() }
+func (rpcError) Unwrap() error { return ErrRejected }
 
 // Connect only to the control socket owned by the same process to which
 // the foreground Codex client is connected. A PID file alone is insufficient.
@@ -67,11 +76,39 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 	conn.SetReadLimit(1 << 20)
 	c := &Client{conn: conn, target: target}
 	params := map[string]any{"clientInfo": map[string]string{"name": "moomux", "title": "Moomux", "version": "1"}}
-	if c.call(ctx, 1, "initialize", params, nil) != nil || wsjson.Write(ctx, conn, map[string]string{"method": "initialized"}) != nil {
+	var initialized json.RawMessage
+	if c.call(ctx, "initialize", params, &initialized) != nil || wsjson.Write(ctx, conn, map[string]string{"method": "initialized"}) != nil {
 		c.Close()
 		return nil, ErrUnavailable
 	}
+	var identity struct{ UserAgent string }
+	if json.Unmarshal(initialized, &identity) == nil {
+		c.targetedInterrupt = supportsTargetedInterrupt(identity.UserAgent)
+	}
 	return c, nil
+}
+
+// Codex 0.171.0 added a runtime turn ID check. The older listener-only
+// check could accept a stale ID while a different turn was starting.
+func supportsTargetedInterrupt(userAgent string) bool {
+	product, _, _ := strings.Cut(userAgent, " (")
+	slash := strings.LastIndexByte(product, '/')
+	if slash <= 0 {
+		return false
+	}
+	parts := strings.Split(product[slash+1:], ".")
+	if len(parts) != 3 {
+		return false
+	}
+	var version [3]uint64
+	for i, part := range parts {
+		value, err := strconv.ParseUint(part, 10, 64)
+		if err != nil {
+			return false
+		}
+		version[i] = value
+	}
+	return version[0] > 0 || version[1] >= 171
 }
 
 func (c *Client) Close() { _ = c.conn.CloseNow() }
@@ -87,7 +124,7 @@ func (c *Client) Status(ctx context.Context) (string, error) {
 		}
 	}
 	params := map[string]any{"threadId": c.target.Thread, "includeTurns": false}
-	if err := c.call(ctx, 2, "thread/read", params, &result); err != nil {
+	if err := c.call(ctx, "thread/read", params, &result); err != nil {
 		return "", ErrUnavailable
 	}
 	t := result.Thread
@@ -115,6 +152,64 @@ func sameFile(actual, expected string) bool {
 	return err == nil && os.SameFile(a, b)
 }
 
+// ActiveTurn reads the newest turn's identity after Status has verified the
+// thread and reported it active. Missing live history grants no Stop action.
+func (c *Client) ActiveTurn(ctx context.Context) (string, error) {
+	if !c.targetedInterrupt {
+		return "", ErrUnavailable
+	}
+	var result struct {
+		Data []struct{ ID, Status string }
+	}
+	params := map[string]any{"threadId": c.target.Thread, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}
+	if err := c.call(ctx, "thread/turns/list", params, &result); err != nil || len(result.Data) != 1 {
+		return "", ErrUnavailable
+	}
+	turn := result.Data[0]
+	if turn.Status != "inProgress" || strings.TrimSpace(turn.ID) == "" {
+		return "", ErrUnavailable
+	}
+	return turn.ID, nil
+}
+
+// Interrupt reads the current turn and sends exactly one request for that ID
+// after verify confirms it matches the caller's original target.
+func (c *Client) Interrupt(ctx context.Context, verify func(turnID string) error) error {
+	if !c.targetedInterrupt || verify == nil {
+		return ErrUnavailable
+	}
+	state, err := c.Status(ctx)
+	if err != nil || state != "active" {
+		return ErrUnavailable
+	}
+	turnID, err := c.ActiveTurn(ctx)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if err := verify(turnID); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	params := map[string]string{"threadId": c.target.Thread, "turnId": turnID}
+	var receipt struct{}
+	err = c.call(ctx, "turn/interrupt", params, &receipt)
+	// Codex can report an internal error after admitting an interrupt, for
+	// example when its thread shuts down before publishing a terminal event.
+	var refused rpcError
+	if errors.As(err, &refused) {
+		switch refused {
+		case -32600, -32601, -32602: // Invalid request, unknown method, invalid params.
+			return ErrRejected
+		}
+	}
+	if err != nil {
+		return ErrUncertain
+	}
+	return nil
+}
+
 // Start sends exactly one request. Once the write begins, only an explicit
 // server refusal proves a failed exchange is safe for the user to retry.
 func (c *Client) Start(ctx context.Context, text string) error {
@@ -127,7 +222,7 @@ func (c *Client) Start(ctx context.Context, text string) error {
 	}
 	var result struct{ Turn struct{ ID string } }
 	params := map[string]any{"threadId": c.target.Thread, "input": []map[string]string{{"type": "text", "text": text}}}
-	err = c.call(ctx, 3, "turn/start", params, &result)
+	err = c.call(ctx, "turn/start", params, &result)
 	if errors.Is(err, ErrRejected) {
 		return ErrRejected
 	}
@@ -137,28 +232,37 @@ func (c *Client) Start(ctx context.Context, text string) error {
 	return nil
 }
 
-// Codex also emits notifications on a fresh connection. Only a response
-// carrying this request's numeric ID can settle it.
-func (c *Client) call(ctx context.Context, id int, method string, params, result any) error {
-	request := map[string]any{"id": id, "method": method, "params": params}
+// Requests on this connection are sequential, with a fresh ID for each call.
+// Codex also emits notifications and server requests, which may have string IDs.
+func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	c.requestID++
+	id := strconv.FormatUint(c.requestID, 10)
+	request := map[string]any{"id": c.requestID, "method": method, "params": params}
 	if err := wsjson.Write(ctx, c.conn, request); err != nil {
 		return err
 	}
 	for {
 		var msg struct {
-			ID     int
-			Method string
+			ID     json.RawMessage
+			Method json.RawMessage
 			Result json.RawMessage
-			Error  *struct{}
+			Error  json.RawMessage
 		}
 		if err := wsjson.Read(ctx, c.conn, &msg); err != nil {
 			return err
 		}
-		if msg.Method != "" || msg.ID != id {
+		if len(msg.Method) != 0 || string(msg.ID) != id {
 			continue
 		}
-		if msg.Error != nil {
-			return ErrRejected
+		if len(msg.Error) != 0 && string(msg.Error) != "null" {
+			var refusal struct {
+				Code    *int
+				Message *string
+			}
+			if len(msg.Result) != 0 || json.Unmarshal(msg.Error, &refusal) != nil || refusal.Code == nil || refusal.Message == nil {
+				return ErrUnavailable
+			}
+			return rpcError(*refusal.Code)
 		}
 		if len(msg.Result) == 0 || string(msg.Result) == "null" {
 			return ErrUnavailable

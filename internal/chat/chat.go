@@ -1,10 +1,10 @@
-// Package chat turns a Claude Code transcript into the items a chat view
-// renders. The transcript is Claude's own file, so this is a read-only
-// lens: nothing here writes to it or to the agent.
+// Package chat reads Claude and Codex transcripts into shared chat items.
+// It never writes to an agent or its transcript.
 package chat
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"regexp"
@@ -14,6 +14,9 @@ import (
 	"sync"
 	"unicode/utf8"
 )
+
+// ErrPromptUnconfirmed means Enter may have submitted a prompt.
+var ErrPromptUnconfirmed = errors.New("couldn't confirm prompt submission")
 
 // PromptPreview is the unsent input a client can offer to set aside.
 // A folded paste can stay in Claude but its placeholder is not an editable copy.

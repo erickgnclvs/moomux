@@ -28,11 +28,15 @@ const replyID = "019a1234-0000-7000-8000-000000000111"
 const replyText = "Check the two files, please.\nKeep the originals. 🐮"
 
 type replyFixture struct {
-	server  *Server
-	pane    tmux.CodexPane
-	request Args
-	mode    atomic.Value
-	starts  atomic.Int32
+	server    *Server
+	pane      tmux.CodexPane
+	request   Args
+	mode      atomic.Value
+	turn      atomic.Value
+	starts    atomic.Int32
+	turnReads atomic.Int32
+	stops     atomic.Int32
+	onTurns   func()
 }
 
 // Use a real Unix socket so the peer check and the wire format run together.
@@ -54,7 +58,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 	}
 	file := filepath.Join(dir, "rollout-demo-"+replyID+".jsonl")
 	const question = "Did the two files finish uploading?"
-	data := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":"vscode","thread_source":"user","originator":"codex-tui"}}
+	data := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":"vscode","thread_source":"user","originator":"codex-tui","timestamp":"2026-01-01T12:00:00Z"}}
 {"type":"event_msg","payload":{"type":"user_message","message":%q}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"The upload is complete. The two files are ready to review."}}
 `, replyID, work, question)
@@ -68,6 +72,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 	}
 	f.server = &Server{Backend: &fakeBackend{sessions: []session.Session{sess}}, RunningAgent: func(string) string { return "codex" }, CodexPane: func(string) tmux.CodexPane { return f.pane }}
 	f.mode.Store("idle")
+	f.turn.Store("")
 	listener, err := net.Listen("unix", filepath.Join(control, "app-server-control.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,9 +95,11 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				return
 			}
 			mode := f.mode.Load().(string)
+			turn := f.turn.Load().(string)
 			response := map[string]any{"id": req.ID, "result": map[string]any{}}
 			switch req.Method {
 			case "initialize":
+				response["result"] = map[string]string{"userAgent": "codex_cli_rs/0.177.4 (Linux)"}
 			case "initialized":
 				continue
 			case "thread/read":
@@ -104,6 +111,9 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				if mode == "active" || mode == "notLoaded" {
 					state = mode
 				}
+				if turn != "" {
+					state = "active"
+				}
 				thread := map[string]any{"id": replyID, "path": file, "cwd": work, "originator": "codex-tui", "status": map[string]string{"type": state}}
 				switch mode {
 				case "id", "path", "cwd", "originator":
@@ -112,6 +122,34 @@ func newReplyFixture(t *testing.T) *replyFixture {
 					thread[mode] = true
 				}
 				response["result"] = map[string]any{"thread": thread}
+			case "thread/turns/list":
+				f.turnReads.Add(1)
+				if f.onTurns != nil {
+					f.onTurns()
+				}
+				if req.Params["threadId"] != replyID || turn == "" {
+					t.Errorf("unexpected turn list: %v", req.Params)
+					return
+				}
+				if mode == "stop-list-error" {
+					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32000, "message": "private detail"}}
+				} else {
+					response["result"] = map[string]any{"data": []map[string]string{{"id": turn, "status": "inProgress"}}, "nextCursor": nil}
+				}
+			case "turn/interrupt":
+				f.stops.Add(1)
+				if !reflect.DeepEqual(req.Params, map[string]any{"threadId": replyID, "turnId": turn}) || turn == "" {
+					t.Errorf("unexpected interrupt: %v", req.Params)
+					return
+				}
+				switch mode {
+				case "stop-lost":
+					return
+				case "stop-shutdown":
+					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32603, "message": "thread shut down before turn interruption completed"}}
+				case "stop-reject":
+					response = map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "private detail"}}
+				}
 			case "turn/start":
 				f.starts.Add(1)
 				expected := map[string]any{"threadId": replyID, "input": []any{map[string]any{"type": "text", "text": replyText}}}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,16 +17,19 @@ import (
 	"github.com/erickgnclvs/moomux/internal/tmux"
 )
 
-type codexReply struct {
-	target codexserver.Target
-	token  string
+type codexPageTarget struct {
+	target      codexserver.Target
+	replyToken  string
+	sessionID   string
+	tmuxSession string
+	clientPID   string
 }
 
-// A picker choice grants read access only. For replies, the core must find
-// the displayed thread independently on the pane's own connected server.
-func replyForPage(sess session.Session, pane tmux.CodexPane, page chat.CodexPage) codexReply {
+// A picker choice grants read access only. The core must verify the displayed
+// thread independently on the pane's own connected server before mutating it.
+func targetForCodexPage(sess session.Session, pane tmux.CodexPane, page chat.CodexPage) codexPageTarget {
 	if pane.ClientPID == "" || pane.DaemonPID <= 1 || page.Thread == "" || len(page.Items) == 0 {
-		return codexReply{}
+		return codexPageTarget{}
 	}
 	for _, file := range pane.Daemon {
 		if conversation.CodexRolloutID(file) != page.Thread {
@@ -35,23 +39,28 @@ func replyForPage(sess session.Session, pane tmux.CodexPane, page chat.CodexPage
 		// A new job, even in the same pane, or a newer message invalidates
 		// the draft's destination. Never put local paths in the wire token.
 		last := page.Items[len(page.Items)-1]
-		revision, _ := json.Marshal([]any{sess.ID, sess.TmuxSession, pane.ClientPID, target, last.ID, last.Role, last.Text})
-		sum := sha256.Sum256(revision)
-		return codexReply{target, hex.EncodeToString(sum[:])}
+		token := codexToken(sess.ID, sess.TmuxSession, pane.ClientPID, target, last.ID, last.Role, last.Text)
+		return codexPageTarget{target: target, replyToken: token, sessionID: sess.ID, tmuxSession: sess.TmuxSession, clientPID: pane.ClientPID}
 	}
-	return codexReply{}
+	return codexPageTarget{}
+}
+
+func codexToken(parts ...any) string {
+	revision, _ := json.Marshal(parts)
+	sum := sha256.Sum256(revision)
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
-	var reply codexReply
-	page, err := s.readCodex(a, &reply)
-	if err != nil || reply.token == "" {
+	var observed codexPageTarget
+	page, err := s.readCodex(a, &observed)
+	if err != nil || observed.replyToken == "" {
 		return page, err
 	}
 	// A slow, incompatible or absent control socket must not prevent reading.
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	client, err := codexserver.Open(ctx, reply.target)
+	client, err := codexserver.Open(ctx, observed.target)
 	if err != nil {
 		return page, nil
 	}
@@ -60,10 +69,17 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 	if err != nil {
 		return page, nil
 	}
-	if _, pending := s.codexSends.Load(reply.token); pending || state == "active" {
+	if _, pending := s.codexSends.Load(observed.replyToken); pending || state == "active" {
 		page.ReplyBusy = true
 	} else {
-		page.ReplyToken = reply.token
+		page.ReplyToken = observed.replyToken
+	}
+	if state == "active" && slices.Contains(a.CheckActions, stopAction) {
+		if turn, err := client.ActiveTurn(ctx); err == nil && turn != "" {
+			if _, pending := s.codexStops.Load(observed.stopTarget(turn)); !pending {
+				page.Actions = map[string]chat.TurnAction{stopAction: {Token: observed.stopToken(turn)}}
+			}
+		}
 	}
 	return page, nil
 }
@@ -71,12 +87,12 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 var errCodexChanged = errors.New("can’t verify this Codex conversation. Check the latest messages before sending again")
 
 func (s *Server) checkCodexReply(a Args) (codexserver.Target, error) {
-	var reply codexReply
-	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &reply)
-	if err != nil || reply.token == "" || reply.token != a.Token || reply.target.Thread != a.Thread {
+	var observed codexPageTarget
+	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &observed)
+	if err != nil || observed.replyToken == "" || observed.replyToken != a.Token || observed.target.Thread != a.Thread {
 		return codexserver.Target{}, errCodexChanged
 	}
-	return reply.target, nil
+	return observed.target, nil
 }
 
 func (s *Server) sendCodexReply(a Args) (Result, error) {

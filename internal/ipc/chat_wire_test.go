@@ -1,0 +1,253 @@
+//go:build darwin || linux
+
+package ipc
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/erickgnclvs/moomux/internal/chat"
+	"github.com/erickgnclvs/moomux/internal/prompt"
+	"github.com/erickgnclvs/moomux/internal/session"
+)
+
+// Use client-side JSON names so a shared Go tag change can't make both
+// ends of these contract tests agree on a broken protocol.
+func openChatWire(t *testing.T, client *Client, request any) *bufio.Reader {
+	t.Helper()
+	conn, err := client.dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		t.Fatal(err)
+	}
+	return bufio.NewReader(conn)
+}
+
+func chatWireCall(t *testing.T, client *Client, request any) map[string]any {
+	t.Helper()
+	var reply map[string]any
+	readLine(t, openChatWire(t, client, request), &reply)
+	return reply
+}
+
+func chatWireResult(t *testing.T, reply map[string]any) map[string]any {
+	t.Helper()
+	result, ok := reply["result"].(map[string]any)
+	if _, hasError := reply["err"]; !ok || hasError {
+		t.Fatalf("expected a successful result, got %v", reply)
+	}
+	return result
+}
+
+func TestCodexMessagesWire(t *testing.T) {
+	f := newReplyFixture(t)
+	client, _ := serve(t, f.server)
+	for _, tc := range []struct {
+		name, args, mode string
+		canReply, busy   bool
+	}{
+		{name: "legacy", args: `{"id":"demo"}`, mode: "idle"},
+		{name: "automatic reply", args: `{"id":"demo","allow_choices":true,"check_reply":true}`, mode: "idle", canReply: true},
+		{name: "busy", args: `{"id":"demo","allow_choices":true,"check_reply":true}`, mode: "active", busy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.mode.Store(tc.mode)
+			request := json.RawMessage(`{"method":"CodexMessages","args":` + tc.args + `}`)
+			page := chatWireResult(t, chatWireCall(t, client, request))
+			items, ok := page["items"].([]any)
+			if page["thread"] != replyID || page["more"] != false || !ok || len(items) != 2 {
+				t.Fatalf("expected two messages and explicit more=false, got %v", page)
+			}
+			item, ok := items[1].(map[string]any)
+			id, _ := item["id"].(string)
+			if !ok || id == "" || item["role"] != "assistant" || item["kind"] != "text" || item["ts"] != "" || item["text"] != "The upload is complete. The two files are ready to review." {
+				t.Fatalf("wrong message shape: %v", items[1])
+			}
+			token, hasToken := page["reply_token"]
+			tokenText, _ := token.(string)
+			busy, hasBusy := page["reply_busy"]
+			if hasToken != tc.canReply || (hasToken && tokenText == "") || hasBusy != tc.busy || (hasBusy && busy != true) {
+				t.Fatalf("wrong reply fields: token present=%t, busy present=%t (%v)", hasToken, hasBusy, busy)
+			}
+			if _, ok := page["choices"]; ok {
+				t.Fatal("automatic read returned picker choices")
+			}
+		})
+	}
+}
+
+func TestCodexPickerWire(t *testing.T) {
+	f := newReplyFixture(t)
+	f.pane.Screen = ""
+	index := filepath.Join(os.Getenv("CODEX_HOME"), "session_index.jsonl")
+	if err := os.WriteFile(index, []byte(fmt.Sprintf("{\"id\":%q,\"thread_name\":\"Review files\"}\n", replyID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := serve(t, f.server)
+	legacy := chatWireCall(t, client, json.RawMessage(`{"method":"CodexMessages","args":{"id":"demo"}}`))
+	legacyError, _ := legacy["err"].(string)
+	if legacyError == "" {
+		t.Fatalf("expected a verification error for a legacy read, got %v", legacy)
+	}
+	page := chatWireResult(t, chatWireCall(t, client, json.RawMessage(`{"method":"CodexMessages","args":{"id":"demo","allow_choices":true,"check_reply":true}}`)))
+	items, itemsOK := page["items"].([]any)
+	choices, choicesOK := page["choices"].([]any)
+	if page["thread"] != "" || page["more"] != false || !itemsOK || len(items) != 0 || !choicesOK || len(choices) != 1 {
+		t.Fatalf("expected one choice, an empty items array and explicit more=false, got %v", page)
+	}
+	choice, ok := choices[0].(map[string]any)
+	if !ok || choice["thread"] != replyID || choice["title"] != "Review files" || choice["started_at"] != "2026-01-01T12:00:00Z" {
+		t.Fatalf("wrong choice shape: %v", choices[0])
+	}
+	selected := chatWireResult(t, chatWireCall(t, client, map[string]any{
+		"method": "CodexMessages",
+		"args":   map[string]any{"id": "demo", "allow_choices": true, "check_reply": true, "choice": choice["thread"]},
+	}))
+	items, itemsOK = selected["items"].([]any)
+	if selected["thread"] != replyID || selected["more"] != false || !itemsOK || len(items) != 2 {
+		t.Fatalf("expected selected transcript, got %v", selected)
+	}
+	for _, page := range []map[string]any{page, selected} {
+		for _, key := range []string{"reply_token", "reply_busy", "actions"} {
+			if _, ok := page[key]; ok {
+				t.Fatalf("manual read returned %q", key)
+			}
+		}
+	}
+}
+
+func TestSendCodexReplyWire(t *testing.T) {
+	for _, tc := range []struct{ mode, want, absent string }{
+		{mode: "idle", want: "ok", absent: "unconfirmed"},
+		{mode: "lost", want: "unconfirmed", absent: "ok"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			f := newReplyFixture(t)
+			client, _ := serve(t, f.server)
+			read := json.RawMessage(`{"method":"CodexMessages","args":{"id":"demo","check_reply":true}}`)
+			page := chatWireResult(t, chatWireCall(t, client, read))
+			token, _ := page["reply_token"].(string)
+			if token == "" {
+				t.Fatal("automatic read returned no reply token")
+			}
+			args := map[string]any{"id": "demo", "thread": page["thread"], "token": token, "prompt": replyText}
+			send := map[string]any{"method": "SendCodexReply", "args": args}
+			if tc.mode == "idle" {
+				file, err := os.OpenFile(f.pane.Daemon[0], os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = fmt.Fprintln(file, `{"type":"event_msg","payload":{"type":"agent_message","message":"I checked the file names again."}}`)
+				file.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				refusal := chatWireCall(t, client, send)
+				msg, _ := refusal["err"].(string)
+				result, _ := refusal["result"].(map[string]any)
+				_, hasOK := result["ok"]
+				_, hasUnconfirmed := result["unconfirmed"]
+				if msg == "" || hasOK || hasUnconfirmed || f.starts.Load() != 0 {
+					t.Fatalf("expected a stale draft error without a delivery result, got %v", refusal)
+				}
+				current := chatWireResult(t, chatWireCall(t, client, read))
+				args["token"] = current["reply_token"]
+			}
+			f.mode.Store(tc.mode)
+			result := chatWireResult(t, chatWireCall(t, client, send))
+			if _, ok := result[tc.absent]; result[tc.want] != true || ok || f.starts.Load() != 1 {
+				t.Fatalf("expected %q=true with %q absent and one send, got %v", tc.want, tc.absent, result)
+			}
+		})
+	}
+}
+
+func TestSendPromptWire(t *testing.T) {
+	const refusal = "a menu is open in the terminal"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "success", want: "ok"},
+		{name: "unconfirmed", err: fmt.Errorf("capture failed: %w", chat.ErrPromptUnconfirmed), want: "unconfirmed"},
+		{name: "refused", err: errors.New(refusal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := serve(t, &Server{SendPrompt: func(id, prompt string) error {
+				if id != "moomux:a" || prompt != "fix the test" {
+					return fmt.Errorf("unexpected prompt %q for session %q", prompt, id)
+				}
+				return tc.err
+			}})
+			request := json.RawMessage(`{"method":"SendPrompt","args":{"id":"moomux:a","prompt":"fix the test"}}`)
+			reply := chatWireCall(t, client, request)
+			if tc.want == "" {
+				result, _ := reply["result"].(map[string]any)
+				_, hasOK := result["ok"]
+				_, hasUnconfirmed := result["unconfirmed"]
+				if reply["err"] != refusal || hasOK || hasUnconfirmed {
+					t.Fatalf("expected a refusal without a delivery result, got %v", reply)
+				}
+				return
+			}
+			result := chatWireResult(t, reply)
+			if len(result) != 1 || result[tc.want] != true {
+				t.Fatalf("expected a result with only %q=true, got %v", tc.want, result)
+			}
+		})
+	}
+}
+
+func TestClaudeConversationWire(t *testing.T) {
+	worktree := claudeWorktree(t)
+	transcript := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", prompt.EncodeCwd(worktree), "c1.jsonl")
+	body, err := os.ReadFile(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(transcript); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := serve(t, &Server{Backend: &fakeBackend{sessions: []session.Session{
+		{ID: "moomux:a", Agent: "claude", WorktreePath: worktree, TmuxSession: "moomux-a"},
+	}}})
+	reader := openChatWire(t, client, json.RawMessage(`{"method":"Conversation","args":{"id":"moomux:a"}}`))
+	var ack map[string]any
+	readLine(t, reader, &ack)
+	if chatWireResult(t, ack)["ok"] != true {
+		t.Fatalf("expected an acknowledgement on the first line, got %v", ack)
+	}
+	var reset map[string]any
+	readLine(t, reader, &reset)
+	key, _ := reset["transcript"].(string)
+	items, ok := reset["items"].([]any)
+	if reset["reset"] != true || reset["more"] != false || key == "" || !ok || len(items) != 0 {
+		t.Fatalf("expected an empty reset and opaque transcript key, got %v", reset)
+	}
+	if err := os.WriteFile(transcript, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var appendFrame map[string]any
+	readLine(t, reader, &appendFrame)
+	items, ok = appendFrame["items"].([]any)
+	if _, hasTranscript := appendFrame["transcript"]; appendFrame["reset"] != false || appendFrame["more"] != false || hasTranscript || !ok || len(items) != 1 {
+		t.Fatalf("expected an append with explicit reset=false and more=false, got %v", appendFrame)
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok || item["id"] != "u1:0" || item["role"] != "assistant" || item["kind"] != "text" || item["ts"] != "t" || item["text"] != "hi" {
+		t.Fatalf("wrong message shape: %v", items[0])
+	}
+}
