@@ -15,6 +15,14 @@ import (
 	"unicode/utf8"
 )
 
+// PromptPreview is the unsent input a client can offer to set aside.
+// A folded paste can stay in Claude but its placeholder is not an editable copy.
+type PromptPreview struct {
+	Text      string
+	Token     string
+	StashOnly bool
+}
+
 const (
 	// backlog limits both the opening frame and each older page.
 	backlog = 300

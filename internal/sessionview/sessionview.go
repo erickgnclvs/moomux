@@ -45,6 +45,8 @@ import (
 // its agent last wrote to its own log. Clients render this; they don't
 // recompute it.
 type View struct {
+	// Chat is the access a client can offer when opening the session.
+	Chat  string        `json:"chat,omitempty"`
 	ID    string        `json:"id"`
 	State watcher.State `json:"state"`
 	Label string        `json:"label"`
@@ -612,6 +614,14 @@ func (w *Watcher) build() (Snapshot, map[string]watcher.State) {
 		live[s.ID] = true
 		st := w.stateOf(s)
 		v := View{ID: s.ID, State: st, Label: Label(st), Quip: Quip(s.ID, st)}
+		if st != watcher.Parked && !s.Archived {
+			switch s.AgentName() {
+			case "claude":
+				v.Chat = "interactive"
+			case "codex":
+				v.Chat = "read-only"
+			}
+		}
 		// The prompt captured at creation wins: it is the session's real
 		// first prompt. The agent's log is only the fallback (a session
 		// made without a prompt, or resumed on an existing branch). The

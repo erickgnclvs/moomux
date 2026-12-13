@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/erickgnclvs/moomux/internal/chat"
 	"github.com/erickgnclvs/moomux/internal/config"
 	"github.com/erickgnclvs/moomux/internal/filecap"
 	"github.com/erickgnclvs/moomux/internal/gitwt"
@@ -74,10 +75,11 @@ type Server struct {
 	// Stop buttons. Optional; without them the methods answer that this
 	// server can't send.
 	// app.App.SendPrompt, SendKeys, SendText and Interrupt satisfy these.
-	SendPrompt func(id, prompt string) error
-	SendKeys   func(id string, keys []string) error
-	SendText   func(id, key, text string) error
-	Interrupt  func(id string) error
+	SendPrompt    func(id, prompt string) error
+	PendingPrompt func(id, transcript, token string) (chat.PromptPreview, error)
+	SendKeys      func(id string, keys []string) error
+	SendText      func(id, key, text string) error
+	Interrupt     func(id string) error
 	// Pair turns the tailnet listener on, if it isn't, and answers what a
 	// phone needs to reach it — Tailnet.Pair, with the config save that
 	// internal/app owns. Served on the unix socket only (see handle).
@@ -871,6 +873,15 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return s.codexMessages(a)
 	case "ConversationHistory":
 		return s.conversationHistory(a.ID, a.Before)
+	case "PendingPrompt":
+		if s.PendingPrompt == nil {
+			return Result{}, errors.New("server cannot check a pending prompt")
+		}
+		input, err := s.PendingPrompt(a.ID, a.Transcript, a.Token)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{OK: true, Text: input.Text, Token: input.Token, StashOnly: input.StashOnly}, nil
 	case "SendPrompt":
 		if s.SendPrompt == nil {
 			return Result{}, errors.New("server cannot send to sessions")

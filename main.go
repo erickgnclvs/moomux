@@ -1389,7 +1389,8 @@ func runServe(args []string) error {
 		Backend: a, Config: a.ConfigSnapshot, AgentOptions: a.AgentOptions,
 		Source: buildSource(a, home), PaneCwd: a.Tmux.ActivePaneCwd, Panes: a.Tmux.Panes,
 		RunningAgent: a.Tmux.RunningAgent, CodexPane: a.Tmux.CodexPane,
-		SendPrompt: a.SendPrompt, SendKeys: a.SendKeys, SendText: a.SendText, Interrupt: a.Interrupt, Projects: a,
+		SendPrompt: a.SendPrompt, PendingPrompt: a.PendingPrompt, SendKeys: a.SendKeys,
+		SendText: a.SendText, Interrupt: a.Interrupt, Projects: a,
 	}
 	// The tailnet listener is a second front door onto the same handler, for
 	// clients that cannot reach a unix socket (a phone). Its absence is

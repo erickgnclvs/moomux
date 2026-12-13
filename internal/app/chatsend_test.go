@@ -1,8 +1,15 @@
 package app
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/erickgnclvs/moomux/internal/chat"
+	"github.com/erickgnclvs/moomux/internal/conversation"
 
 	"github.com/erickgnclvs/moomux/internal/config"
 	"github.com/erickgnclvs/moomux/internal/session"
@@ -338,5 +345,182 @@ func TestInterruptRefusesUnlessWorking(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Claude can restore a stashed prompt as soon as it accepts our message.
+// Retrying Enter would submit that prompt as another user message.
+func TestSendPromptNeverSubmitsRestoredText(t *testing.T) {
+	a, tm, id := chatApp(t, "claude")
+	next := strings.Replace(screenIdle, "❯ ", "❯ next", 1)
+	tm.seq = map[string][]string{captureStyled: {screenIdle, next, screenTyped, screenTyped, screenTyped, screenTyped, screenTyped, screenTyped, screenIdle}}
+	if err := a.SendPrompt(id, "next"); err != nil {
+		t.Fatal(err)
+	}
+	presses := 0
+	for _, call := range tm.calls {
+		if call[0] == "send-keys" && call[len(call)-1] == "Enter" {
+			presses++
+		}
+	}
+	if presses != 1 {
+		t.Fatalf("sent Enter %d times, want exactly one", presses)
+	}
+}
+
+const (
+	inputTarget = "display-message -p -t =moomux-chat:^ #{pane_id} #{pane_pid} #{pane_current_command}"
+	inputScreen = "capture-pane -p -e -t %7"
+	clearInput  = "send-keys -t %7 C-c"
+)
+
+func chatWithInput(t *testing.T) (*App, *fakeTmuxRunner, string, string) {
+	t.Helper()
+	a, tm, id := chatApp(t, "claude")
+	root, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
+	if _, err := a.Store.Update(id, func(s *session.Session) { s.WorktreePath = cwd }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "sessions", "315.json")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"cwd":%q,"sessionId":"current","tmux":"old-name:@1.%%7"}`, cwd)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	transcript, err := conversation.ClaudeTranscript(cwd, "moomux-chat", []string{"%7"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm.out[inputTarget] = "%7 315 2.1.346"
+	tm.out[inputScreen] = screenTyped
+	return a, tm, id, chat.TranscriptID(transcript)
+}
+
+func inputKeys(tm *fakeTmuxRunner) []string {
+	var keys []string
+	for _, args := range tm.calls {
+		switch args[0] {
+		case "send-keys", "load-buffer", "paste-buffer":
+			keys = append(keys, strings.Join(args, " "))
+		}
+	}
+	return keys
+}
+
+func TestPendingPromptRequiresPreviewAndNeverSubmits(t *testing.T) {
+	a, tm, id, thread := chatWithInput(t)
+	screen := screenTop + "\x1b[39m❯\u00a0  unfinished  note\x1b[7m \x1b[0m\n" + screenBottom
+	tm.out[inputScreen] = screen
+	preview, err := a.PendingPrompt(id, thread, "")
+	if err != nil || preview.Text != "  unfinished  note" || preview.StashOnly || preview.Token == "" || strings.Contains(preview.Token, "unfinished") || len(inputKeys(tm)) != 0 {
+		t.Fatalf("preview %q %q %v, keys %q", preview.Text, preview.Token, err, inputKeys(tm))
+	}
+	tm.seq = map[string][]string{inputScreen: {screen, screen, screen, screenIdle}}
+	if _, err := a.PendingPrompt(id, thread, preview.Token); err != nil {
+		t.Fatal(err)
+	}
+	tm.out[inputScreen] = screenIdle
+	if _, err := a.PendingPrompt(id, thread, preview.Token); err == nil {
+		t.Error("stale confirmation succeeded")
+	}
+	if got := inputKeys(tm); !slices.Equal(got, []string{clearInput}) {
+		t.Fatalf("keys = %q", got)
+	}
+}
+
+func TestPendingPromptRejectsChangedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *App, *fakeTmuxRunner, string)
+	}{
+		{"new text", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputScreen] = screenTwo }},
+		{"space", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) {
+			tm.out[inputScreen] = strings.Replace(screenTyped, "abc", "abc ", 1)
+		}},
+		{"edit before clear", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) {
+			tm.seq = map[string][]string{inputScreen: {screenTyped, screenTwo}}
+		}},
+		{"different pane", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputTarget] = "%8 315 claude" }},
+		{"new process", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputTarget] = "%7 316 claude" }},
+		{"shell", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputTarget] = "%7 315 zsh" }},
+		{"agent changed", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputTarget] = "%7 315 codex" }},
+		{"archived", func(t *testing.T, a *App, _ *fakeTmuxRunner, id string) {
+			if _, err := a.Store.SetArchived(id, true); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"lost live record", func(t *testing.T, _ *App, _ *fakeTmuxRunner, _ string) {
+			if err := os.Remove(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "sessions", "315.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"permission", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) { tm.out[inputScreen] = screenPerm }},
+		{"working", func(_ *testing.T, _ *App, tm *fakeTmuxRunner, _ string) {
+			tm.out[inputScreen] = screenTyped + "  esc to interrupt\n"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tm, id, thread := chatWithInput(t)
+			preview, err := a.PendingPrompt(id, thread, "")
+			if err != nil || preview.Token == "" {
+				t.Fatalf("preview: %q %v", preview.Token, err)
+			}
+			tc.change(t, a, tm, id)
+			if _, err := a.PendingPrompt(id, thread, preview.Token); err == nil || len(inputKeys(tm)) != 0 {
+				t.Fatalf("clear: %v, keys %q", err, inputKeys(tm))
+			}
+		})
+	}
+}
+
+func TestPendingPromptRefusesUnverifiedOrHiddenText(t *testing.T) {
+	a, tm, id, thread := chatWithInput(t)
+	for _, other := range []string{"", "different"} {
+		if _, err := a.PendingPrompt(id, other, ""); err == nil {
+			t.Fatal("preview for another conversation")
+		}
+	}
+	for _, screen := range []string{screenHint, screenIdle, screenPerm, screenTyped + "  esc to interrupt\n", strings.Replace(screenTyped, "abc", "[Image #1]", 1)} {
+		tm.out[inputScreen] = screen
+		if preview, _ := a.PendingPrompt(id, thread, ""); preview.Token != "" {
+			t.Errorf("offered to clear %q", screen)
+		}
+	}
+	tm.out[inputScreen] = screenTyped
+	preview, err := a.PendingPrompt(id, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PendingPrompt(id, thread, preview.Token); err == nil {
+		t.Fatal("reported success even though the box never emptied")
+	}
+	if got := inputKeys(tm); !slices.Equal(got, []string{clearInput}) {
+		t.Fatalf("keys = %q", got)
+	}
+}
+
+// A collapsed paste is opaque. With explicit consent stash it in Claude so
+// it can return after the next message. Never clear it or copy a placeholder.
+func TestPendingPromptPreservesPaste(t *testing.T) {
+	a, tm, id, thread := chatWithInput(t)
+	const pasted = "[Pasted text #2 +3 lines]"
+	screen := strings.Replace(screenTyped, "abc", pasted, 1)
+	tm.out[inputScreen] = screen
+	preview, err := a.PendingPrompt(id, thread, "")
+	if err != nil || preview.Text != pasted || !preview.StashOnly || preview.Token == "" {
+		t.Fatalf("paste preview %q, %v", preview.Text, err)
+	}
+	tm.out[inputScreen] = strings.Replace(screen, "#2", "#3", 1)
+	if _, err := a.PendingPrompt(id, thread, preview.Token); err == nil {
+		t.Error("stashed another paste")
+	}
+	tm.seq = map[string][]string{inputScreen: {screen, screen, screenIdle}}
+	if _, err := a.PendingPrompt(id, thread, preview.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got := inputKeys(tm); !slices.Equal(got, []string{"send-keys -t %7 C-s"}) {
+		t.Fatalf("keys = %q", got)
 	}
 }

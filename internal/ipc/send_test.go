@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/erickgnclvs/moomux/internal/chat"
 )
 
 // The chat's composer, menu and Stop buttons reach the session's pane
@@ -60,5 +62,38 @@ func TestSendPromptAndKeys(t *testing.T) {
 	}
 	if _, err := c.call("Interrupt", Args{ID: "p:a"}); err == nil {
 		t.Fatal("a server without the hook interrupted")
+	}
+}
+
+func TestPendingPromptPreviewAndConfirmation(t *testing.T) {
+	c, _ := serve(t, &Server{PendingPrompt: func(id, transcript, token string) (chat.PromptPreview, error) {
+		if id != "p:a" || transcript != "current" {
+			return chat.PromptPreview{}, errors.New("different session")
+		}
+		switch token {
+		case "":
+			return chat.PromptPreview{Text: "unsent", Token: "version", StashOnly: true}, nil
+		case "version":
+			return chat.PromptPreview{}, nil
+		default:
+			return chat.PromptPreview{}, errors.New("changed")
+		}
+	}})
+	args := Args{ID: "p:a", Transcript: "current"}
+	r, err := c.call("PendingPrompt", args)
+	if err != nil || r.Text != "unsent" || r.Token != "version" || !r.StashOnly || !r.OK {
+		t.Fatalf("preview: %+v, %v", r, err)
+	}
+	args.Token = "old"
+	if _, err := c.call("PendingPrompt", args); err == nil || err.Error() != "changed" {
+		t.Fatalf("stale: %v", err)
+	}
+	args.Token = r.Token
+	if r, err := c.call("PendingPrompt", args); err != nil || r.Text != "" || r.Token != "" || !r.OK {
+		t.Fatalf("confirm: %+v, %v", r, err)
+	}
+	c, _ = serve(t, &Server{})
+	if _, err := c.call("PendingPrompt", args); err == nil {
+		t.Fatal("accepted without handler")
 	}
 }

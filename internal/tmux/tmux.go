@@ -508,7 +508,7 @@ func (c *Client) RunningAgent(session string) string {
 	}
 	name := filepath.Base(strings.TrimSpace(out))
 	// A native Claude Code runs as a binary named for its version (2.1.339).
-	if name == "claude" || claudeVersion.MatchString(name) {
+	if isClaudeCommand(name) {
 		return "claude"
 	}
 	// ponytail: an npm install shows as node or bun, whichever agent it is
@@ -527,6 +527,42 @@ func (c *Client) RunningAgent(session string) string {
 }
 
 var claudeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
+func isClaudeCommand(name string) bool {
+	return name == "claude" || claudeVersion.MatchString(name)
+}
+
+// ClaudeInputTarget binds a recovery to a concrete pane and process. Never
+// re-resolve the window's active pane between inspecting it and sending a key.
+func (c *Client) ClaudeInputTarget(session string) (pane, pid string, err error) {
+	out, err := c.runAgentPane(session, "display-message", "-p", "-t", agentTarget, "#{pane_id} #{pane_pid} #{pane_current_command}")
+	fields := strings.Fields(out)
+	if err != nil || len(fields) != 3 || !validPaneID(fields[0]) || checkedPID(fields[1], nil) == "" || !isClaudeCommand(filepath.Base(fields[2])) {
+		return "", "", errors.New("could not verify Claude's input pane")
+	}
+	return fields[0], fields[1], nil
+}
+
+func (c *Client) CaptureInput(pane string) (string, error) {
+	if !validPaneID(pane) {
+		return "", errors.New("invalid pane")
+	}
+	return c.Runner.Run("capture-pane", "-p", "-e", "-t", pane)
+}
+
+// SetAsideInput stashes opaque pastes in Claude so the hidden text is
+// preserved. A visible draft can be cleared after the client has its copy.
+func (c *Client) SetAsideInput(pane string, stashOnly bool) error {
+	if !validPaneID(pane) {
+		return errors.New("invalid pane")
+	}
+	key := "C-c"
+	if stashOnly {
+		key = "C-s"
+	}
+	_, err := c.Runner.Run("send-keys", "-t", pane, key)
+	return err
+}
 
 // SetWindowName renames session's window. ConfigureTitleTracking already
 // turned on set-titles/set-titles-string for the window, so terminals whose
