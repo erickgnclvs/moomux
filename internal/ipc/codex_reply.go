@@ -57,7 +57,11 @@ func codexToken(parts ...any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop, checkQuestion bool) (codexserver.ThreadStatus, string, bool) {
+type codexChecks struct {
+	stop, question, steer bool
+}
+
+func codexTurnStatus(target codexserver.Target, requiredWait string, checks codexChecks) (codexserver.ThreadStatus, string, bool) {
 	// A slow, incompatible or absent control socket must not prevent reading.
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
@@ -71,7 +75,7 @@ func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop, 
 		return codexserver.ThreadStatus{}, "", false
 	}
 	var turn string
-	if status.Active && (checkStop || checkQuestion && status.CanOpenQuestion) {
+	if status.Active && (checks.stop || checks.question && status.CanOpenQuestion || checks.steer && status.CanSteer) {
 		turn, _ = client.ActiveTurn(ctx)
 	}
 	return status, turn, true
@@ -82,12 +86,15 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 	var status codexserver.ThreadStatus
 	var turn string
 	var verified bool
-	checkStop := slices.Contains(a.CheckActions, stopAction)
-	checkQuestion := slices.Contains(a.CheckActions, questionAction)
+	checks := codexChecks{
+		stop:     slices.Contains(a.CheckActions, stopAction),
+		question: slices.Contains(a.CheckActions, questionAction),
+		steer:    slices.Contains(a.CheckActions, steerAction),
+	}
 	// A prompt covering the input box needs the live status before we
 	// display the page. Reuse that check for the draft and Stop.
 	verify := func(target codexserver.Target, requiredWait string) bool {
-		status, turn, verified = codexTurnStatus(target, requiredWait, checkStop, checkQuestion)
+		status, turn, verified = codexTurnStatus(target, requiredWait, checks)
 		return verified
 	}
 	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID}, verify)
@@ -104,12 +111,15 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 		page.ReplyToken = observed.replyToken
 	}
 	if turn != "" {
-		if _, stopping := s.codexStops.Load(observed.stopTarget(turn)); !stopping {
+		if _, pending := s.codexTurnWrites.Load(observed.turnTarget(turn)); !pending {
 			page.Actions = make(map[string]chat.TurnAction)
-			if checkStop {
-				page.Actions[stopAction] = chat.TurnAction{Token: observed.stopToken(turn)}
+			if checks.stop {
+				page.Actions[stopAction] = chat.TurnAction{Token: observed.turnToken(stopAction, turn)}
 			}
-			if checkQuestion && status.CanOpenQuestion {
+			if checks.steer && status.CanSteer {
+				page.Actions[steerAction] = chat.TurnAction{Token: observed.turnToken(steerAction, turn)}
+			}
+			if checks.question && status.CanOpenQuestion {
 				page.Actions[questionAction] = chat.TurnAction{Token: observed.questionToken(turn)}
 			}
 		}
@@ -128,8 +138,22 @@ func (s *Server) checkCodexReply(a Args) (codexserver.Target, error) {
 	return observed.target, nil
 }
 
+func validCodexPrompt(prompt string) bool {
+	return strings.TrimSpace(prompt) != "" && !strings.ContainsRune(prompt, 0)
+}
+
+// The transcript can lag the receipt. Suppress another copy through that
+// gap, including when delivery is uncertain.
+func (s *Server) finishCodexSend(key string, written bool) {
+	if written {
+		time.AfterFunc(30*time.Second, func() { s.codexSends.Delete(key) })
+	} else {
+		s.codexSends.Delete(key)
+	}
+}
+
 func (s *Server) sendCodexReply(a Args) (Result, error) {
-	if a.Choice != "" || a.Thread == "" || a.Token == "" || strings.TrimSpace(a.Prompt) == "" || strings.ContainsRune(a.Prompt, 0) {
+	if a.Choice != "" || a.Thread == "" || a.Token == "" || !validCodexPrompt(a.Prompt) {
 		return Result{}, errors.New("invalid Codex reply")
 	}
 	target, err := s.checkCodexReply(a)
@@ -141,15 +165,7 @@ func (s *Server) sendCodexReply(a Args) (Result, error) {
 		return Result{}, errors.New("a reply is already pending")
 	}
 	written := false
-	defer func() {
-		// Acknowledgement and the rollout update can arrive in either order.
-		// Suppress a repeated send of the same revision through that gap.
-		if written {
-			time.AfterFunc(30*time.Second, func() { s.codexSends.Delete(token) })
-		} else {
-			s.codexSends.Delete(token)
-		}
-	}()
+	defer func() { s.finishCodexSend(token, written) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	client, err := codexserver.Open(ctx, target)

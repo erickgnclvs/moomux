@@ -229,6 +229,8 @@ func addCodexAnswer(answers map[string]bool, text string, columns int) {
 
 // Codex separates paragraphs and the turn duration with blank lines.
 var codexDuration = regexp.MustCompile(`^  Worked for <?\d+[hms](?: \d+[hms])*(?: • \d{1,2}:\d{2}(?: [AP]M)?)?$`)
+var codexWorking = regexp.MustCompile(`^• Working \(<?\d+[hms](?: \d+[hms])* • esc to interrupt\)$`)
+var codexModeNotice = regexp.MustCompile(`^Model changed to [a-zA-Z0-9._-]+ (?:none|minimal|low|medium|high|xhigh) for (?:Plan|Default) mode\.$`)
 
 func codexMessageText(lines []string, reply bool) string {
 	end := 1
@@ -255,6 +257,57 @@ func codexMessageText(lines []string, reply bool) string {
 	return normalizeCodexWhitespace(body)
 }
 
+// On a narrow pane Codex pins one line of the prompt above the scrolled
+// response. A clipped prompt alone proves nothing. Require the exact preview
+// for this width and either a complete answer or the entire visible end of
+// the latest answer. Never search the screen for an arbitrary substring.
+func codexScrolledTurnMatches(user string, last Item, lines []string, columns int, matchedReply string) bool {
+	if user == "" || last.Role != "assistant" || last.Cut {
+		return false
+	}
+	preview := strings.TrimPrefix(lines[0], "› ")
+	if preview != user {
+		// Two columns for the marker, one for the right margin.
+		if columns <= 3 || !strings.HasSuffix(preview, "…") || utf8.RuneCountInString(preview) < 25 ||
+			ansi.Truncate(user, columns-3, "…") != preview {
+			return false
+		}
+	}
+	answers := map[string]bool{}
+	addCodexAnswer(answers, last.Text, columns)
+	if matchedReply != "" {
+		return answers[matchedReply]
+	}
+	var rows []string
+	working := false
+	for _, line := range lines[1:] {
+		if line == "" {
+			continue
+		}
+		if working {
+			return false
+		}
+		if codexWorking.MatchString(line) {
+			working = true
+			continue
+		}
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(strings.TrimSpace(line), "▸ ") {
+			return false
+		}
+		rows = append(rows, line)
+	}
+	tail := normalizeCodexWhitespace(strings.Join(rows, " "))
+	if len(rows) < 2 || utf8.RuneCountInString(tail) < 96 {
+		return false
+	}
+	for answer := range answers {
+		if strings.HasSuffix(answer, " "+tail) {
+			return true
+		}
+	}
+	return false
+}
+
 // Compare a complete visible message in the current turn. A short
 // acknowledgement alone could occur in almost any conversation.
 func codexHistoryMatches(items []Item, lines []string, columns int, requirePrompt bool) bool {
@@ -279,7 +332,8 @@ func codexHistoryMatches(items []Item, lines []string, columns int, requirePromp
 			addCodexAnswer(replies, item.Text, columns)
 		}
 	}
-	matchedReply, shortPrompt := false, false
+	var matchedReply string
+	shortPrompt := false
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
 		isReply := strings.HasPrefix(line, "• ")
@@ -289,6 +343,11 @@ func codexHistoryMatches(items []Item, lines []string, columns int, requirePromp
 		msg := codexMessageText(lines[i:], isReply)
 		substantial := utf8.RuneCountInString(msg) >= 24
 		if shortPrompt {
+			// Switching modes inserts a Codex notice between the reply and
+			// the next prompt. It cannot corroborate the prompt itself.
+			if isReply && codexModeNotice.MatchString(msg) {
+				continue
+			}
 			// A short "Continue" during a long turn is insufficient alone.
 			// The immediately preceding message must also be a full match.
 			return substantial && isReply && previousAnswer[msg]
@@ -296,21 +355,24 @@ func codexHistoryMatches(items []Item, lines []string, columns int, requirePromp
 		if !isReply {
 			// A sticky prompt at the top can sit directly above part of a
 			// scrolled reply. Require an independent match in that case.
-			if i == 0 && matchedReply && normalizeCodexWhitespace(strings.TrimPrefix(line, "› ")) == user {
+			if i == 0 && matchedReply != "" && normalizeCodexWhitespace(strings.TrimPrefix(line, "› ")) == user {
+				return true
+			}
+			if i == 0 && !requirePrompt && len(items) > 0 && codexScrolledTurnMatches(user, items[len(items)-1], lines, columns, matchedReply) {
 				return true
 			}
 			if user == "" || msg != user {
 				return false
 			}
-			if substantial || matchedReply {
+			if substantial || matchedReply != "" {
 				return true
 			}
 			shortPrompt = true
 			continue
 		}
-		if substantial && replies[msg] {
-			matchedReply = true
+		if matchedReply == "" && substantial && replies[msg] {
+			matchedReply = msg
 		}
 	}
-	return matchedReply && !requirePrompt
+	return matchedReply != "" && !requirePrompt
 }

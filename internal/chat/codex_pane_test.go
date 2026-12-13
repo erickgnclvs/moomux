@@ -98,6 +98,84 @@ func TestCodexPaneMatches(t *testing.T) {
 	}
 }
 
+func TestCodexClippedPrompt(t *testing.T) {
+	const prompt = "PANE-LAB ORIGINAL PROMPT: Please document each stage of the synthetic ledger review."
+	const preview = "› PANE-LAB ORIGINAL PROMPT: Please document ea…"
+	const activeLine = "Ledger line 28 contains a deliberately long description of its synthetic inventory and its review status."
+	const activeAnswer = "ACTIVE LEDGER BEGIN.\n\nLedger line 27 records the description of its synthetic inventory and its review status.\n\n" +
+		activeLine + "\n\nACTIVE LEDGER END."
+	const activeTail = "\n  description of its synthetic inventory and its\n  review status.\n\n" +
+		"  Ledger line 28 contains a deliberately long\n  description of its synthetic inventory and its\n  review status.\n\n" +
+		"  ACTIVE LEDGER END.\n\n• Working (0s • esc to interrupt)"
+	const finalLine = "Review line 31 records a synthetic outcome for the remaining inventory and verifies its independent order."
+	const finalAnswer = "FINAL LEDGER BEGIN.\n\nReview line 30 records the earlier inventory results.\n\n" + finalLine + "\n\nFINAL LEDGER END."
+	const finalTail = "\n\n  Review line 31 records a synthetic outcome for\n  the remaining inventory and verifies its\n  independent order.\n\n  FINAL LEDGER END."
+	const fullAnswer = "The synthetic ledger is complete and the two files agree."
+	const fullReply = "\n\n• The synthetic ledger is complete and the two\n  files agree."
+	const question = "\n\n  Question 1/1 (1 unanswered)\n\n  Which ledger?\n\n› 1. Synthetic ledger\n\n  enter to submit answer | esc to interrupt"
+	const approval = "\n\n  Would you like to run the following command?\n\n  $ echo sample\n\n› 1. Yes\n\n  Press enter to confirm or esc to cancel"
+	rule := strings.Repeat("─", 48)
+	composer := func(draft string) string {
+		return "\n\n" + rule + "\n" + draft + "\n" + rule + "\n  gpt-5.4 medium · ./fixture/"
+	}
+	input := composer("› Ask Codex to do anything")
+	prior := []Item{
+		{Role: "user", Text: "Review the previous inventory."},
+		{Role: "assistant", Text: "Review line 19 records an older synthetic outcome for the other inventory. Older ledger finished."},
+		{Role: "user", Text: prompt},
+	}
+	commentary := Item{Role: "assistant", Text: activeAnswer}
+	active := append(prior, commentary)
+	idle := append(prior, commentary, Item{Role: "assistant", Text: finalAnswer})
+	complete := append(prior, Item{Role: "assistant", Text: fullAnswer})
+	cut := append(prior, commentary, Item{Role: "assistant", Text: finalAnswer, Cut: true})
+
+	for _, tc := range []struct {
+		name, screen string
+		items        []Item
+		want         bool
+	}{
+		{"active reply tail", preview + activeTail + input, active, true},
+		{"idle reply tail", preview + finalTail + input, idle, true},
+		{"complete reply", preview + fullReply + input, complete, true},
+		{"stale complete reply", preview + fullReply + input, append(complete, commentary), false},
+		{"short prompt and long reply", "› Continue" + finalTail + input, []Item{
+			{Role: "user", Text: "Continue"}, {Role: "assistant", Text: finalAnswer},
+		}, true},
+		{"tail without matching prompt", "› Go ahead" + finalTail + input, []Item{
+			{Role: "user", Text: "Continue"}, {Role: "assistant", Text: finalAnswer},
+		}, false},
+		{"tail starts inside word", preview + strings.Replace(finalTail, "Review line", "view line", 1) + input, idle, false},
+		{"tail after a tool", preview + "\n    ▸ Ran a tool" + finalTail + input, idle, false},
+		{"different preview", strings.Replace(preview, "document", "describe", 1) + finalTail + input, idle, false},
+		{"short preview", strings.TrimSuffix(preview, "a…") + "…" + finalTail + input, idle, false},
+		{"full width preview", strings.TrimSuffix(preview, "…") + "c…" + finalTail + input, idle, false},
+		{"off-top preview", "  Earlier output\n" + preview + finalTail + input, idle, false},
+		{"preview alone", preview + input, idle, false},
+		{"preview in the draft", strings.TrimPrefix(finalTail, "\n\n") + composer(preview), idle, false},
+		{"no saved reply", preview + finalTail + input, prior, false},
+		{"different reply tail", preview + strings.Replace(finalTail, "remaining", "unrelated", 1) + input, idle, false},
+		{"incomplete visible tail", preview + strings.TrimSuffix(finalTail, "\n\n  FINAL LEDGER END.") + input, idle, false},
+		{"cut saved reply", preview + finalTail + input, cut, false},
+		{"short reply tail", preview + "\n\n  FINAL LEDGER END." + input, idle, false},
+		{"previous turn tail", preview + "\n\n  Review line 19 records an older synthetic\n  outcome for the other inventory. Older ledger\n  finished." + input, idle, false},
+		{"earlier reply in this turn", preview + activeTail + input, idle, false},
+		{"trailing reply text", preview + finalTail + "\n  Unrelated text appeared after the ledger." + input, idle, false},
+		{"question overlay", preview + finalTail + question, idle, false},
+		{"approval overlay", preview + finalTail + approval, idle, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selection := CodexSelection{
+				Screen: tc.screen, Columns: 48, CursorY: strings.Count(tc.screen, "\n") - 2,
+				AcceptWaitCandidate: func(string, string) bool { return true },
+			}
+			if got := selection.matches(tc.items, "", false); got != tc.want {
+				t.Fatalf("matched %t, want %t for pane:\n%s", got, tc.want, tc.screen)
+			}
+		})
+	}
+}
+
 func TestCodexRenderedAnswer(t *testing.T) {
 	const input = "\n──────────\n› Send a message\n──────────"
 	const answer = "Compare [the two previews](.build/why.htm) before choosing a view."
@@ -147,6 +225,7 @@ func TestCodexRenderedAnswer(t *testing.T) {
 
 func TestCodexShortFollowUp(t *testing.T) {
 	const previous = "Both files are ready for your review."
+	const plan = "• Model changed to gpt-5.4 medium for Plan mode."
 	const composer = "\n\n• Working (9s • esc to interrupt)\n──────────\n› Send a message\n──────────"
 	items := []Item{{Role: "user", Text: "Check the files, please."}, {Role: "assistant", Text: previous}, {Role: "user", Text: "Continue"}}
 	for _, tc := range []struct {
@@ -154,6 +233,11 @@ func TestCodexShortFollowUp(t *testing.T) {
 		ok     bool
 	}{
 		{"• Both files are ready\n  for your review.\n\n  Worked for 2s\n\n› Continue", true},
+		{"• " + previous + "\n\n  Worked for <1s • 6:12 PM\n\n" + plan + "\n\n› Continue", true},
+		{plan + "\n\n› Continue", false},
+		{"• " + previous + "\n\n" + plan + " But other work is active.\n\n› Continue", false},
+		{"• " + previous + "\n\n" + plan + "\n  A different response\n\n› Continue", false},
+		{"• " + previous + "\n\n• Another response entirely\n\n" + plan + "\n\n› Continue", false},
 		{"• " + previous + "\n\n› A different prompt", false},
 		{"• " + previous + "\n\n› Continue\n  but only the first step", false},
 		{"• " + previous + "\n\n• Another response entirely\n\n› Continue", false},
