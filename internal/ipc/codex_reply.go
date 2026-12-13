@@ -57,7 +57,7 @@ func codexToken(parts ...any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop bool) (codexserver.ThreadStatus, string, bool) {
+func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop, checkQuestion bool) (codexserver.ThreadStatus, string, bool) {
 	// A slow, incompatible or absent control socket must not prevent reading.
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
@@ -71,7 +71,7 @@ func codexTurnStatus(target codexserver.Target, requiredWait string, checkStop b
 		return codexserver.ThreadStatus{}, "", false
 	}
 	var turn string
-	if status.Active && checkStop {
+	if status.Active && (checkStop || checkQuestion && status.CanOpenQuestion) {
 		turn, _ = client.ActiveTurn(ctx)
 	}
 	return status, turn, true
@@ -83,10 +83,11 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 	var turn string
 	var verified bool
 	checkStop := slices.Contains(a.CheckActions, stopAction)
+	checkQuestion := slices.Contains(a.CheckActions, questionAction)
 	// A prompt covering the input box needs the live status before we
 	// display the page. Reuse that check for the draft and Stop.
 	verify := func(target codexserver.Target, requiredWait string) bool {
-		status, turn, verified = codexTurnStatus(target, requiredWait, checkStop)
+		status, turn, verified = codexTurnStatus(target, requiredWait, checkStop, checkQuestion)
 		return verified
 	}
 	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID}, verify)
@@ -103,8 +104,14 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 		page.ReplyToken = observed.replyToken
 	}
 	if turn != "" {
-		if _, pending := s.codexStops.Load(observed.stopTarget(turn)); !pending {
-			page.Actions = map[string]chat.TurnAction{stopAction: {Token: observed.stopToken(turn)}}
+		if _, stopping := s.codexStops.Load(observed.stopTarget(turn)); !stopping {
+			page.Actions = make(map[string]chat.TurnAction)
+			if checkStop {
+				page.Actions[stopAction] = chat.TurnAction{Token: observed.stopToken(turn)}
+			}
+			if checkQuestion && status.CanOpenQuestion {
+				page.Actions[questionAction] = chat.TurnAction{Token: observed.questionToken(turn)}
+			}
 		}
 	}
 	return page, nil

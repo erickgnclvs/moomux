@@ -104,6 +104,8 @@ type Server struct {
 	codexSends sync.Map
 	// One stop per verified active turn through the delivery acknowledgement.
 	codexStops sync.Map
+	// Shared across clients and panes for one exact pending question.
+	codexAnswers sync.Map
 
 	// maxRequest overrides the package's maxRequest when non-zero. Tests
 	// shrink it: a full-size request takes minutes to encode and decode
@@ -880,6 +882,10 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return s.sendCodexReply(a)
 	case "StopChatTurn":
 		return s.stopChatTurn(a)
+	case "OpenChatQuestion":
+		return s.chatQuestion(a, false)
+	case "AnswerChatQuestion":
+		return s.chatQuestion(a, true)
 	case "ConversationHistory":
 		return s.conversationHistory(a.ID, a.Before)
 	case "PendingPrompt":
