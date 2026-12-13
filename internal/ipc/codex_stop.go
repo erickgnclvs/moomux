@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/erickgnclvs/moomux/internal/chat"
 	"github.com/erickgnclvs/moomux/internal/codexserver"
 )
 
@@ -32,7 +33,7 @@ func (s *Server) stopChatTurn(a Args) (Result, error) {
 	}
 	read := Args{ID: a.ID, CheckReply: true}
 	var observed codexPageTarget
-	if _, err := s.readCodex(read, &observed); err != nil || observed.target.Thread != a.Thread {
+	if _, err := s.readCodex(read, &observed, chat.CodexRead{}); err != nil || observed.target.Thread != a.Thread {
 		return Result{}, errCodexTurnChanged
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -54,7 +55,7 @@ func (s *Server) stopChatTurn(a Args) (Result, error) {
 		reserved = key
 		// Recheck the pane after verifying the turn and just before the write.
 		var current codexPageTarget
-		if _, err := s.readCodex(read, &current); err != nil || current.stopToken(turn) != a.Token {
+		if _, err := s.readCodex(read, &current, chat.CodexRead{}); err != nil || current.stopToken(turn) != a.Token {
 			return errCodexTurnChanged
 		}
 		return nil

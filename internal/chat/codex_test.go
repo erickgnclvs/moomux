@@ -52,8 +52,8 @@ func TestCodexCompletedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, read := range []func() (CodexPage, error){
-		func() (CodexPage, error) { return CodexMessages(thread, cwd) },
-		func() (CodexPage, error) { return CodexMessagesForRollout(path, cwd) },
+		func() (CodexPage, error) { return (CodexRead{}).PinnedMessages(thread, cwd) },
+		func() (CodexPage, error) { return (CodexRead{}).RolloutMessages(path, cwd) },
 	} {
 		got, err := read()
 		if err != nil || len(got.Items) != 3 || got.Thread != thread || got.More {
@@ -98,18 +98,18 @@ func TestRecentCodexLongTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		page, err := recentCodex(f, "example", int64(size))
-		if err != nil || len(page.Items) == 0 {
+		if err != nil || len(page.items) == 0 {
 			t.Fatalf("no answer for %d: %v", n, err)
 		}
-		last := page.Items[len(page.Items)-1]
+		last := page.items[len(page.items)-1]
 		if last.Text != "answer" || last.ID != strconv.Itoa(size-len(answer)) {
 			t.Errorf("last at %d: %+v", n, last)
 		}
 		if n > 16<<20 {
-			if len(page.Items) != 1 || !page.More {
+			if len(page.items) != 1 || !page.more {
 				t.Fatal("read beyond the extended limit")
 			}
-		} else if len(page.Items) != 2 || page.Items[0].ID != strconv.Itoa(len(header)) || page.Items[0].Text != "question" || page.More {
+		} else if len(page.items) != 2 || page.items[0].ID != strconv.Itoa(len(header)) || page.items[0].Text != "question" || page.more {
 			t.Errorf("question missing at %d: %+v", n, page)
 		}
 	}
@@ -137,13 +137,49 @@ func TestCodexDuplicateRollout(t *testing.T) {
 		}
 		paths = append(paths, name)
 	}
-	if _, err := CodexMessages(id, work); err == nil {
+	if _, err := (CodexRead{}).PinnedMessages(id, work); err == nil {
 		t.Fatal("ambiguous pinned ID")
 	}
-	if _, err := CodexMessagesForRollout(paths[0], work); err == nil {
+	if _, err := (CodexRead{}).RolloutMessages(paths[0], work); err == nil {
 		t.Fatal("ambiguous live ID")
 	}
-	if _, err := CodexDaemonMessages(paths, work, CodexSelection{}); err == nil {
+	if _, err := (CodexRead{}).DaemonMessages(paths, work, CodexSelection{}); err == nil {
 		t.Fatal("ambiguous daemon ID")
+	}
+}
+
+func TestRecentCodexWindowBoundary(t *testing.T) {
+	const opening = "{}\n"
+	const question = `{"type":"event_msg","payload":{"type":"user_message","message":"question"}}` + "\n"
+	const start = `{"type":"event_msg","payload":{"type":"agent_message","message":"`
+	const end = "\"}}\n"
+	file, err := os.CreateTemp(t.TempDir(), "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for _, tc := range []struct {
+		name, ending string
+		items        int
+	}{
+		{"partial tail", "", 1},
+		{"complete large row", end, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := file.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			size, err := file.WriteString(opening + question + start + strings.Repeat("x", 5<<20) + tc.ending)
+			if err != nil {
+				t.Fatal(err)
+			}
+			window, err := recentCodex(file, "example", int64(size))
+			if err != nil || len(window.items) != tc.items || window.items[0].Text != "question" || window.more {
+				t.Fatalf("got %d items, more=%v, err=%v", len(window.items), window.more, err)
+			}
+			if tc.items == 2 && (!window.items[1].Cut || window.items[1].ID != strconv.Itoa(len(opening+question))) {
+				t.Fatal("long text row is missing its original offset or cut marker")
+			}
+		})
 	}
 }

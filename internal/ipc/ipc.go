@@ -99,7 +99,7 @@ type Args struct {
 	Choice       string   `json:"choice,omitempty"`
 	// Reply and turn actions name the exact thread returned by CodexMessages.
 	Thread string `json:"thread,omitempty"`
-	// Before is the opaque cursor from Conversation or ConversationHistory.
+	// Before is the opaque cursor from a conversation page.
 	Before string `json:"before,omitempty"`
 	// PendingPrompt matches the open Conversation. Omitting Token previews
 	// the input. A nonempty Token confirms setting aside exactly that input.
