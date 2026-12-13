@@ -62,7 +62,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 	}
 	sess := session.Session{ID: "demo", TmuxSession: "marked", WorktreePath: work, Agent: "codex"}
 	f := &replyFixture{
-		pane:    tmux.CodexPane{ClientPID: "543", DaemonPID: os.Getpid(), Daemon: []string{file}, Screen: "› " + question + "\n\n──────────\n› Type your message\n──────────"},
+		pane:    tmux.CodexPane{ClientPID: "543", DaemonPID: os.Getpid(), Daemon: []string{file}, CursorY: 3, Screen: "› " + question + "\n\n──────────\n› Type your message\n──────────"},
 		request: Args{ID: sess.ID, AllowChoices: true, CheckReply: true},
 	}
 	f.server = &Server{Backend: &fakeBackend{sessions: []session.Session{sess}}, RunningAgent: func(string) string { return "codex" }, CodexPane: func(string) tmux.CodexPane { return f.pane }}
@@ -157,6 +157,30 @@ func (f *replyFixture) draft(t *testing.T) Args {
 		t.Fatalf("missing reply permission: %+v", page)
 	}
 	return Args{ID: f.request.ID, Thread: page.Thread, Token: page.ReplyToken, Prompt: replyText}
+}
+
+func TestCodexReplyWithShadedInput(t *testing.T) {
+	f := newReplyFixture(t)
+	const answer = "The upload is complete. The two files are ready to review."
+	f.pane.Screen = "• The upload is complete. The two files are\n  ready to review.\n\n\n› Start a follow-up\n  in the same chat\n\n  ? for shortcuts"
+	f.pane.CursorY = 5
+	a := f.draft(t)
+
+	// If the only matching text is now in the draft, a fresh read and
+	// the last check before a write must both refuse the destination.
+	f.pane.Screen = "• A different conversation entirely.\n\n\n› Did the two files finish uploading?\n\n  ? for shortcuts"
+	f.pane.CursorY = 3
+	if p := f.page(t); p.ReplyToken != "" || p.Thread != "" || len(p.Choices) != 1 {
+		t.Fatalf("draft identified a thread: %+v", p)
+	}
+	if _, err := f.server.dispatch("SendCodexReply", a); err == nil || f.starts.Load() != 0 {
+		t.Fatal("sent a reply after the visible conversation changed")
+	}
+	f.pane.Screen = "• " + answer + "\n\n\n› Ask Codex to do anything\n\n  ? for shortcuts"
+	f.request.Choice = replyID
+	if p := f.page(t); p.ReplyToken != "" || p.ReplyBusy || len(p.Items) != 2 {
+		t.Fatal("a manual selection enabled replies")
+	}
 }
 
 func TestCodexReplyRequiresLiveServer(t *testing.T) {

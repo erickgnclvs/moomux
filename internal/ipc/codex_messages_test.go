@@ -182,7 +182,7 @@ func TestCodexDaemonMessages(t *testing.T) {
 	sub := write(child, work, `{"subagent":{}}`, "subagent", question, "private subagent")
 	sess := session.Session{ID: "live", Agent: "codex", TmuxSession: "marked-pane", WorktreePath: work}
 	backend := &fakeBackend{sessions: []session.Session{sess}}
-	pane := tmux.CodexPane{Daemon: []string{sub, a, b}, Screen: "› Which tests check read-only\n  access to this conversation?\n\n• Working\n──────────\n› Type your message\n──────────"}
+	pane := tmux.CodexPane{Daemon: []string{sub, a, b}, CursorY: 5, Screen: "› Which tests check read-only\n  access to this conversation?\n\n• Working\n──────────\n› Type your message\n──────────"}
 	server := Server{Backend: backend, RunningAgent: func(string) string { return "codex" }, CodexPane: func(name string) tmux.CodexPane {
 		if name != sess.TmuxSession {
 			t.Fatal("checked a different pane")
@@ -221,6 +221,7 @@ func TestCodexDaemonMessages(t *testing.T) {
 	check(false)
 	write(id, work, `"cli"`, "user", question, answer)
 	// On a phone, the last prompt can already have scrolled away.
+	pane.CursorY = 3
 	pane.Screen = "• " + answer + "\n\n──────────\n› \n──────────"
 	check(true)
 	good := pane.Screen

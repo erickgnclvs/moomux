@@ -164,11 +164,11 @@ func TestCodexLinuxSocketPeer(t *testing.T) {
 }
 
 func TestCodexCapturesSameJob(t *testing.T) {
-	const capture = "capture-pane -p -t %2"
+	const capture = "display-message -p -t %2 #{?cursor_flag,#{cursor_y},-1} ; capture-pane -p -t %2"
 	f := &fakeRunner{out: map[string]string{
 		"list-panes -s -t =work -F #{pane_id} #{@moomux_agent_pane}": "%1 \n%2 1",
 		"display-message -p -t %2 #{pane_pid}":                       "312",
-		capture:                                                      "marked",
+		capture:                                                      "4\nmarked",
 	}}
 	c := &Client{Runner: f}
 	for _, changed := range []bool{false, true} {
@@ -185,7 +185,7 @@ func TestCodexCapturesSameJob(t *testing.T) {
 		if changed && (len(got.Daemon) > 0 || got.Screen != "") {
 			t.Fatal("trusted a capture after the foreground job changed")
 		}
-		if !changed && (got.Screen != "marked" || got.ClientPID != "600") {
+		if !changed && (got.Screen != "marked" || got.CursorY != 4 || got.ClientPID != "600") {
 			t.Fatal("missed the marked pane")
 		}
 	}

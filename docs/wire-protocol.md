@@ -998,8 +998,10 @@ It reads the marked pane without sending input. A visible session ID in
 the Codex status screen identifies a verified writer. Otherwise automatic
 selection requires a single eligible writer and a matching message from
 the current turn. A short prompt also requires a full matching answer in
-the current turn or immediately before the prompt. Drafts, suggested
-prompts and unrelated earlier turns do not qualify.
+the current turn or immediately before the prompt. The core locates the
+input box using the marked pane’s visible cursor and its surrounding
+rules or blank padding. This works when Codex shades the input box.
+Drafts, suggested prompts and unrelated earlier turns do not qualify.
 
 A client that supports the conversation picker can opt in on every read.
 

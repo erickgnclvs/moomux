@@ -16,6 +16,7 @@ var errCodexStatus = errors.New("cannot verify the saved Codex thread: show /sta
 // A choice must name a current writer, including on every subsequent refresh.
 type CodexSelection struct {
 	Screen       string
+	CursorY      int
 	AllowChoices bool
 	Choice       string
 }
@@ -98,23 +99,44 @@ func codexStatusID(screen string) string {
 	return id
 }
 
-// Compare a complete visible message in the current turn. Ignore the input
-// box and short acknowledgements that could occur in almost any conversation.
-func codexPaneMatches(items []Item, screen string) bool {
-	lines := strings.Split(screen, "\n")
-	// Codex draws two rules around its composer. Use neither a draft nor
-	// a suggested next prompt as evidence that a message has been sent.
-	rules := 0
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(lines[i], "────────") {
-			rules++
-			if rules == 2 {
-				lines = lines[:i]
-				break
-			}
+// Codex shades its input box when the terminal supplies a background
+// color. A plain capture then has blank rows in place of horizontal rules.
+// Locate the box around the live cursor so neither a draft nor a suggestion
+// can serve as evidence, even if the answer above it contains rules.
+func codexHistory(screen string, cursorY int) []string {
+	lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
+	if cursorY <= 0 || cursorY >= len(lines)-1 {
+		return nil
+	}
+	start, end := cursorY, cursorY+1
+	for start > 0 && strings.HasPrefix(lines[start], "  ") {
+		start--
+	}
+	for end < len(lines) && strings.HasPrefix(lines[end], "  ") {
+		end++
+	}
+	if start == 0 || end == len(lines) || (lines[start] != "›" && !strings.HasPrefix(lines[start], "› ")) {
+		return nil
+	}
+	border := lines[start-1]
+	if border != lines[end] || (border != "" && !strings.HasPrefix(border, "────────")) {
+		return nil
+	}
+	// Footer hints can follow the input. Another prompt or reply below
+	// the cursor means we did not find the active input.
+	for _, line := range lines[end+1:] {
+		if strings.HasPrefix(line, "›") || strings.HasPrefix(line, "• ") {
+			return nil
 		}
 	}
-	if rules != 2 {
+	return lines[:start-1]
+}
+
+// Compare a complete visible message in the current turn. A short
+// acknowledgement alone could occur in almost any conversation.
+func codexPaneMatches(items []Item, screen string, cursorY int) bool {
+	lines := codexHistory(screen, cursorY)
+	if len(lines) == 0 {
 		return false
 	}
 	normalize := func(text string) string { return strings.Join(strings.Fields(text), " ") }
