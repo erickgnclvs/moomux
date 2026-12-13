@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/erickgnclvs/moomux/internal/chat"
+	"github.com/erickgnclvs/moomux/internal/codexserver"
 	"github.com/erickgnclvs/moomux/internal/conversation"
 	"github.com/erickgnclvs/moomux/internal/session"
 )
@@ -51,7 +52,7 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 	}
 	if codex {
 		choice := reader.Choice()
-		page, err := s.readCodex(Args{ID: id, AllowChoices: choice != "", Choice: choice}, nil, reader)
+		page, err := s.readCodex(Args{ID: id, AllowChoices: choice != "", Choice: choice}, nil, reader, nil)
 		if err != nil {
 			return chat.Frame{}, err
 		}
@@ -70,7 +71,7 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 
 // A saved binding always wins. For ordinary launches without one, resolve
 // the foreground process on each read without changing the session.
-func (s *Server) readCodex(a Args, target *codexPageTarget, reader chat.CodexRead) (chat.CodexPage, error) {
+func (s *Server) readCodex(a Args, target *codexPageTarget, reader chat.CodexRead, acceptWait func(codexserver.Target, string) bool) (chat.CodexPage, error) {
 	for _, sess := range s.Backend.Sessions() {
 		if sess.ID != a.ID {
 			continue
@@ -91,11 +92,19 @@ func (s *Server) readCodex(a Args, target *codexPageTarget, reader chat.CodexRea
 				return reader.RolloutMessages(pane.Rollout, sess.WorktreePath)
 			}
 			if len(pane.Daemon) > 0 {
-				page, err := reader.DaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
+				selection := chat.CodexSelection{
 					Screen: pane.Screen, CursorY: pane.CursorY, Columns: pane.Columns,
 					AllowChoices: a.AllowChoices, Choice: a.Choice,
-				})
-				if err == nil && target != nil && a.CheckReply && a.Choice == "" {
+				}
+				check := target != nil && a.CheckReply && a.Choice == ""
+				if check && acceptWait != nil {
+					selection.AcceptWaitCandidate = func(thread, reason string) bool {
+						peer := codexThreadTarget(sess, pane, thread)
+						return peer.Thread != "" && acceptWait(peer, reason)
+					}
+				}
+				page, err := reader.DaemonMessages(pane.Daemon, sess.WorktreePath, selection)
+				if err == nil && check {
 					*target = targetForCodexPage(sess, pane, page)
 				}
 				return page, err

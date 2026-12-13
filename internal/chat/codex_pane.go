@@ -23,6 +23,9 @@ type CodexSelection struct {
 	Columns      int
 	AllowChoices bool
 	Choice       string
+	// AcceptWaitCandidate lets the caller verify a prompt against the live
+	// server. Screen text alone cannot identify a request or grant Send.
+	AcceptWaitCandidate func(thread, reason string) bool
 }
 
 // DaemonMessages checks the live user threads on a shared server.
@@ -108,7 +111,7 @@ func codexStatusID(screen string) string {
 // color. A plain capture then has blank rows in place of horizontal rules.
 // Locate the box around the live cursor so neither a draft nor a suggestion
 // can serve as evidence, even if the answer above it contains rules.
-func codexHistory(screen string, cursorY int) []string {
+func codexComposerHistory(screen string, cursorY int) []string {
 	lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
 	if cursorY <= 0 || cursorY >= len(lines)-1 {
 		return nil
@@ -135,6 +138,52 @@ func codexHistory(screen string, cursorY int) []string {
 		}
 	}
 	return lines[:start-1]
+}
+
+var codexQuestionHeading = regexp.MustCompile(`(?m)^  Question [0-9]+/[0-9]+ \([0-9]+ unanswered\)$`)
+var codexQuestionFooter = regexp.MustCompile(`enter to submit answer( \| |\n  )esc to interrupt$`)
+var codexApprovalFooter = regexp.MustCompile(`\n  ` + wrappedCodexLabel("Press enter to confirm or esc to cancel") + `$`)
+var codexApprovalHeading = regexp.MustCompile(`(?m)^  ` + wrappedCodexLabel("Would you like to run the following command?") + `$`)
+
+// Codex wraps its fixed labels at spaces and indents each continuation.
+func wrappedCodexLabel(label string) string {
+	return strings.ReplaceAll(regexp.QuoteMeta(label), " ", `(?: |\n  )`)
+}
+
+// A question or approval replaces the composer. A choice can have the same
+// cursor, › and blank borders as a draft, so check the footer first. A known
+// footer with a missing or unfamiliar heading cannot prove any history.
+func (s CodexSelection) visibleHistory() ([]string, string) {
+	screen := strings.TrimRight(s.Screen, " \n")
+	var reason string
+	var heading *regexp.Regexp
+	switch {
+	case codexQuestionFooter.MatchString(screen):
+		reason, heading = "input", codexQuestionHeading
+	case codexApprovalFooter.MatchString(screen):
+		reason, heading = "approval", codexApprovalHeading
+	default:
+		return codexComposerHistory(s.Screen, s.CursorY), ""
+	}
+	matches := heading.FindAllStringIndex(screen, -1)
+	if len(matches) == 0 {
+		return nil, reason
+	}
+	above := screen[:matches[len(matches)-1][0]]
+	if !strings.HasSuffix(above, "\n\n") || s.CursorY >= 0 && s.CursorY < strings.Count(above, "\n") {
+		return nil, reason
+	}
+	return strings.Split(above, "\n"), reason
+}
+
+func (s CodexSelection) matches(items []Item, thread string, history bool) bool {
+	lines, wait := s.visibleHistory()
+	if !codexHistoryMatches(items, lines, s.Columns, wait != "") {
+		return false
+	}
+	// A signed history cursor is checked against this same file in page.
+	// Fresh reads under an overlay also require its matching live flag.
+	return wait == "" || history || s.AcceptWaitCandidate != nil && s.AcceptWaitCandidate(thread, wait)
 }
 
 // Codex renders assistant Markdown, but the transcript keeps the source.
@@ -208,8 +257,7 @@ func codexMessageText(lines []string, reply bool) string {
 
 // Compare a complete visible message in the current turn. A short
 // acknowledgement alone could occur in almost any conversation.
-func codexPaneMatches(items []Item, selection CodexSelection) bool {
-	lines := codexHistory(selection.Screen, selection.CursorY)
+func codexHistoryMatches(items []Item, lines []string, columns int, requirePrompt bool) bool {
 	if len(lines) == 0 {
 		return false
 	}
@@ -223,12 +271,12 @@ func codexPaneMatches(items []Item, selection CodexSelection) bool {
 				user = normalizeCodexWhitespace(item.Text)
 			}
 			if i > 0 && items[i-1].Role == "assistant" && !items[i-1].Cut {
-				addCodexAnswer(previousAnswer, items[i-1].Text, selection.Columns)
+				addCodexAnswer(previousAnswer, items[i-1].Text, columns)
 			}
 			break
 		}
 		if !item.Cut {
-			addCodexAnswer(replies, item.Text, selection.Columns)
+			addCodexAnswer(replies, item.Text, columns)
 		}
 	}
 	matchedReply, shortPrompt := false, false
@@ -264,5 +312,5 @@ func codexPaneMatches(items []Item, selection CodexSelection) bool {
 			matchedReply = true
 		}
 	}
-	return matchedReply
+	return matchedReply && !requirePrompt
 }

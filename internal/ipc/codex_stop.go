@@ -33,7 +33,14 @@ func (s *Server) stopChatTurn(a Args) (Result, error) {
 	}
 	read := Args{ID: a.ID, CheckReply: true}
 	var observed codexPageTarget
-	if _, err := s.readCodex(read, &observed, chat.CodexRead{}); err != nil || observed.target.Thread != a.Thread {
+	// This first read only locates the peer. Interrupt checks its live
+	// status before the token or the second pane read can authorize Stop.
+	var requiredWait string
+	locate := func(target codexserver.Target, reason string) bool {
+		requiredWait = reason
+		return target.Thread == a.Thread
+	}
+	if _, err := s.readCodex(read, &observed, chat.CodexRead{}, locate); err != nil || observed.target.Thread != a.Thread {
 		return Result{}, errCodexTurnChanged
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -44,8 +51,8 @@ func (s *Server) stopChatTurn(a Args) (Result, error) {
 	}
 	defer client.Close()
 	var reserved codexStopTarget
-	err = client.Interrupt(ctx, func(turn string) error {
-		if observed.stopToken(turn) != a.Token {
+	err = client.Interrupt(ctx, func(turn string, status codexserver.ThreadStatus) error {
+		if observed.stopToken(turn) != a.Token || requiredWait != "" && !status.HasWait(requiredWait) {
 			return errCodexTurnChanged
 		}
 		key := observed.stopTarget(turn)
@@ -55,7 +62,10 @@ func (s *Server) stopChatTurn(a Args) (Result, error) {
 		reserved = key
 		// Recheck the pane after verifying the turn and just before the write.
 		var current codexPageTarget
-		if _, err := s.readCodex(read, &current, chat.CodexRead{}); err != nil || current.stopToken(turn) != a.Token {
+		confirmWait := func(target codexserver.Target, reason string) bool {
+			return target == observed.target && status.HasWait(reason)
+		}
+		if _, err := s.readCodex(read, &current, chat.CodexRead{}, confirmWait); err != nil || current.stopToken(turn) != a.Token {
 			return errCodexTurnChanged
 		}
 		return nil

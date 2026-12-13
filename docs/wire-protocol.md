@@ -991,6 +991,7 @@ Scope them to the computer, Moomux session, source and transcript or thread.
 | A verified read returns messages or a picker | Display the result. A manual selection grants read access only. |
 | `more: true` and a nonempty `before` | Read the previous page on request. The cursor grants no write access. |
 | `reply_busy: true` | Preserve the draft and wait for a fresh page. Busy alone grants no action. |
+| `waiting_for` on a verified busy page | Explain what the agent needs. This grants no permission to answer. |
 | `reply_token` on an idle automatic read | Offer Send for that thread and message revision. |
 | `actions.stop.token` on an active automatic read | Offer Stop for that turn. Discard the offer when the page or target changes. |
 
@@ -1042,6 +1043,20 @@ input box using the marked pane’s visible cursor and its surrounding
 rules or blank padding. This works when Codex shades the input box.
 Drafts, suggested prompts and unrelated earlier turns do not qualify.
 
+Codex can replace the input box with a question or a command approval.
+The core checks for that menu before looking for an input box, even if
+the cursor is on a choice. It excludes the whole menu and requires the
+latest complete user prompt above it. An automatic read with `check_reply`
+also needs the corresponding active flag from the same live thread.
+Either flag can confirm its menu when both are present. If the prompt
+has scrolled off the screen or the checks disagree, fall back to the
+picker. The menu never enables Send. Stop still requires its own token,
+live turn check and second pane check.
+
+An earlier page can use the same visible prompt and its signed history
+cursor. The core checks the file and cursor boundary again. Reading
+history grants no control and needs no live status lookup.
+
 The core compares complete messages. For assistant replies it can also
 match how Codex displays paragraphs, basic Markdown and words split at
 the pane edge. A link label alone cannot stand in for a missing or
@@ -1091,6 +1106,23 @@ IDs are byte offsets within this thread. A `cut` item was shortened. `more` indi
 images, raw response items and partial writes are omitted.
 If the core cannot verify a conversation, never substitute another session
 in the same folder.
+
+An automatic read with `check_reply: true` can include `waiting_for`
+alongside `reply_busy: true`. The core uses the same verified `thread/read`
+that checks whether the thread is active. A pending question gives
+`input`, an approval gives `approval`, and both together give `input`.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","check_reply":true}}
+{"result":{"thread":"…","items":[…],"more":false,"reply_busy":true,"waiting_for":"approval"}}
+```
+
+This is a status only. It identifies no request, choices or decision.
+Work can continue while a question is open. Check Stop independently.
+An idle thread, a pending send on its own, and read-only, picker and
+history requests omit the hint. Each page replaces the previous hint.
+Missing or unfamiliar values keep the normal busy display on a busy page.
+Older clients can ignore the extra key.
 
 #### Earlier Codex messages
 

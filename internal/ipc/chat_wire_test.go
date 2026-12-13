@@ -88,9 +88,72 @@ func TestCodexMessagesWire(t *testing.T) {
 	}
 }
 
+func TestCodexWaitingForWire(t *testing.T) {
+	const read = `{"method":"CodexMessages","args":{"id":"demo","check_reply":true}}`
+	const legacy = `{"method":"CodexMessages","args":{"id":"demo"}}`
+	const input = `["waitingOnUserInput"]`
+	f := newReplyFixture(t)
+	client, _ := serve(t, f.server)
+
+	idle := chatWireResult(t, chatWireCall(t, client, json.RawMessage(read)))
+	token, _ := idle["reply_token"].(string)
+	if token == "" {
+		t.Fatal("automatic idle read returned no reply token")
+	}
+
+	for _, tc := range []struct {
+		name, request, mode, flags, waitingFor string
+		pending, busy, reply, checks           bool
+	}{
+		{name: "approval", request: read, mode: "active", flags: `["waitingOnApproval"]`, waitingFor: "approval", busy: true, checks: true},
+		{name: "input", request: read, mode: "active", flags: input, waitingFor: "input", busy: true, checks: true},
+		{name: "approval before input", request: read, mode: "active", flags: `["waitingOnApproval","waitingOnUserInput"]`, waitingFor: "input", busy: true, checks: true},
+		{name: "input before approval", request: read, mode: "active", flags: `["waitingOnUserInput","waitingOnApproval"]`, waitingFor: "input", busy: true, checks: true},
+		{name: "mixed flags", request: read, mode: "active", flags: `[null,42,1e1000,{"type":"waitingOnUserInput"},"futureFlag","waitingOnApproval"]`, waitingFor: "approval", busy: true, checks: true},
+		{name: "clears while active", request: read, mode: "active", flags: `[]`, busy: true, checks: true},
+		{name: "unknown flag", request: read, mode: "active", flags: `["futureFlag"]`, busy: true, checks: true},
+		{name: "missing flags", request: read, mode: "active", busy: true, checks: true},
+		{name: "malformed flags", request: read, mode: "active", flags: `{"type":"waitingOnUserInput"}`, busy: true, checks: true},
+		{name: "legacy read", request: legacy, mode: "active", flags: input},
+		{name: "wrong thread", request: read, mode: "id", flags: input, checks: true},
+		{name: "pending send", request: read, mode: "idle", flags: input, pending: true, busy: true, checks: true},
+		{name: "idle", request: read, mode: "idle", flags: input, reply: true, checks: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.turn.Store("")
+			if tc.mode == "id" {
+				f.turn.Store("turn-one")
+			}
+			f.mode.Store(tc.mode)
+			f.activeFlags.Store(json.RawMessage(tc.flags))
+			if tc.pending {
+				f.server.codexSends.Store(token, struct{}{})
+				t.Cleanup(func() { f.server.codexSends.Delete(token) })
+			}
+			readsBefore := f.statusReads.Load()
+			page := chatWireResult(t, chatWireCall(t, client, json.RawMessage(tc.request)))
+			wait, hasWait := page["waiting_for"]
+			if (tc.waitingFor != "") != hasWait || (hasWait && wait != tc.waitingFor) {
+				t.Fatalf("waiting_for = %v (present=%t), want %q", wait, hasWait, tc.waitingFor)
+			}
+			busy, hasBusy := page["reply_busy"]
+			reply, hasReply := page["reply_token"]
+			if hasBusy != tc.busy || (hasBusy && busy != true) || hasReply != tc.reply || (hasReply && reply != token) {
+				t.Fatalf("unexpected busy or reply token: %v", page)
+			}
+			reads := f.statusReads.Load() - readsBefore
+			if reads > 1 || (reads == 1) != tc.checks || f.turnReads.Load() != 0 || f.starts.Load() != 0 || f.stops.Load() != 0 {
+				t.Fatalf("unexpected Codex calls for a read: thread reads=%d, turn reads=%d, starts=%d, stops=%d", reads, f.turnReads.Load(), f.starts.Load(), f.stops.Load())
+			}
+		})
+	}
+}
+
 func TestCodexPickerWire(t *testing.T) {
 	f := newReplyFixture(t)
 	f.pane.Screen = ""
+	f.mode.Store("active")
+	f.activeFlags.Store(json.RawMessage(`["waitingOnUserInput"]`))
 	index := filepath.Join(os.Getenv("CODEX_HOME"), "session_index.jsonl")
 	if err := os.WriteFile(index, []byte(fmt.Sprintf("{\"id\":%q,\"thread_name\":\"Review files\"}\n", replyID)), 0600); err != nil {
 		t.Fatal(err)
@@ -119,8 +182,11 @@ func TestCodexPickerWire(t *testing.T) {
 	if selected["thread"] != replyID || selected["more"] != false || !itemsOK || len(items) != 2 {
 		t.Fatalf("expected selected transcript, got %v", selected)
 	}
+	if f.statusReads.Load() != 0 {
+		t.Fatal("picker read checked the Codex control socket")
+	}
 	for _, page := range []map[string]any{page, selected} {
-		for _, key := range []string{"reply_token", "reply_busy", "actions"} {
+		for _, key := range []string{"reply_token", "reply_busy", "waiting_for", "actions"} {
 			if _, ok := page[key]; ok {
 				t.Fatalf("manual read returned %q", key)
 			}
@@ -159,7 +225,7 @@ func TestCodexHistoryWire(t *testing.T) {
 		}
 	}
 	for _, page := range []map[string]any{recent, older} {
-		for _, key := range []string{"reply_busy", "reply_token", "actions"} {
+		for _, key := range []string{"reply_busy", "reply_token", "waiting_for", "actions"} {
 			if _, present := page[key]; present {
 				t.Fatalf("manual history returned %q", key)
 			}

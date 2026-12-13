@@ -7,7 +7,8 @@ import (
 
 // These captures end with the cursor on the line above the bottom rule.
 func matchesBoxedInput(items []Item, screen string) bool {
-	return codexPaneMatches(items, CodexSelection{Screen: screen, CursorY: strings.Count(screen, "\n") - 1})
+	selection := CodexSelection{Screen: screen, CursorY: strings.Count(screen, "\n") - 1}
+	return selection.matches(items, "", false)
 }
 
 func TestCodexShadedInput(t *testing.T) {
@@ -36,7 +37,8 @@ func TestCodexShadedInput(t *testing.T) {
 		{"rules inside a message", sent + "──────────\n› A different question\n──────────\n\n" + shaded, 8, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := codexPaneMatches(items, CodexSelection{Screen: tc.screen, CursorY: tc.cursorY}); got != tc.want {
+			selection := CodexSelection{Screen: tc.screen, CursorY: tc.cursorY}
+			if got := selection.matches(items, "", false); got != tc.want {
 				t.Fatalf("matched %t, want %t", got, tc.want)
 			}
 		})

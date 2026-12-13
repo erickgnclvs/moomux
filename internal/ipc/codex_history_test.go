@@ -18,6 +18,10 @@ import (
 const historyThread = "019a1234-0000-7000-8000-000000000111"
 const otherHistoryThread = "019a1234-0000-7000-8000-000000000222"
 
+const questionOverlay = "\n\n  Question 1/1 (1 unanswered)\n  Which album should I use?\n\n" +
+	"  › 1. Family             Private album\n    2. Trips              Travel album\n\n" +
+	"  tab to add notes | enter to submit answer | esc to interrupt\n"
+
 type codexHistoryFixture struct {
 	dir, work string
 	backend   *fakeBackend
@@ -318,6 +322,13 @@ func TestCodexHistoryRechecksAutomaticPane(t *testing.T) {
 		t.Fatal("missing automatic cursor")
 	}
 	checkCodexHistoryMessages(t, f.earlier(t, before).Items, 0, 2)
+	f.pane.Screen = "› " + question + "\n" + questionOverlay
+	f.pane.CursorY = -1
+	checkCodexHistoryMessages(t, f.earlier(t, before).Items, 0, 2)
+	f.pane.Screen = "› A different chat\n" + questionOverlay
+	if got, err := f.server.dispatch("ConversationHistory", Args{ID: "demo", Before: before}); err == nil || len(got.(chat.Frame).Items) > 0 {
+		t.Fatal("history accepted a different conversation under a question")
+	}
 	f.pane.Screen = "› a different chat\n\n─────────\n› \n─────────"
 	f.pane.CursorY = 3
 	if got, err := f.server.dispatch("ConversationHistory", Args{ID: "demo", Before: before}); err == nil || len(got.(chat.Frame).Items) > 0 {
