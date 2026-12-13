@@ -18,9 +18,12 @@ import (
 // CodexPane describes either a directly held transcript or the writers on
 // the pane's connected server. The server alone cannot identify a chat.
 type CodexPane struct {
-	Rollout string
-	Daemon  []string
-	Screen  string
+	// Used to bind a reply to the same client and its connected server.
+	ClientPID string
+	DaemonPID int
+	Rollout   string
+	Daemon    []string
+	Screen    string
 }
 
 func (c *Client) CodexPane(session string) CodexPane {
@@ -64,6 +67,7 @@ func (c *Client) codexPane(session string, foreground func(string) string, looku
 			return CodexPane{}
 		}
 		pane.Screen = screen
+		pane.ClientPID = pid
 	}
 	// A command may have exited or been replaced while we were looking
 	// at the server and capturing the screen.
@@ -78,7 +82,7 @@ func (p codexProcess) pane(ctx context.Context) CodexPane {
 	case 1:
 		return CodexPane{Rollout: p.rollouts[0]}
 	case 0:
-		return CodexPane{Daemon: p.sharedRollouts(ctx)}
+		return p.sharedPane(ctx)
 	default:
 		return CodexPane{}
 	}
@@ -191,37 +195,37 @@ func codexFiles(command string, names []string) codexProcess {
 
 // A stale daemon.pid or an unrelated Codex process must never supply messages.
 // Require a connection from the foreground client to this exact process.
-func (client codexProcess) sharedRollouts(ctx context.Context) []string {
+func (client codexProcess) sharedPane(ctx context.Context) CodexPane {
 	if len(client.sockets) == 0 {
-		return nil
+		return CodexPane{}
 	}
 	home, err := conversation.CodexHome()
 	if err != nil {
-		return nil
+		return CodexPane{}
 	}
 	home, err = filepath.EvalSymlinks(home)
 	if err != nil {
-		return nil
+		return CodexPane{}
 	}
 	pidFile := filepath.Join(home, "app-server-daemon", "daemon.pid")
 	info, err := os.Stat(pidFile)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
-		return nil
+		return CodexPane{}
 	}
 	data, err := os.ReadFile(pidFile)
 	var daemon struct{ PID int }
 	if err != nil || json.Unmarshal(data, &daemon) != nil || daemon.PID <= 1 {
-		return nil
+		return CodexPane{}
 	}
 	server := processFiles(ctx, strconv.Itoa(daemon.PID))
 	if runtime.GOOS == "linux" {
 		out, err := exec.CommandContext(ctx, "ss", "-xHn").Output()
 		if err != nil {
-			return nil
+			return CodexPane{}
 		}
 		client.peers = linuxPeers(string(out), client.sockets)
 	}
-	return client.daemonWriters(server, home)
+	return CodexPane{Daemon: client.daemonWriters(server, home), DaemonPID: daemon.PID}
 }
 
 // Linux exposes socket inodes through /proc, and their connected peer in ss.

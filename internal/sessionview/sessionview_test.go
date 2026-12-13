@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/erickgnclvs/moomux/internal/config"
+	"github.com/erickgnclvs/moomux/internal/conversation"
 	"github.com/erickgnclvs/moomux/internal/prstatus"
 	"github.com/erickgnclvs/moomux/internal/session"
 	"github.com/erickgnclvs/moomux/internal/watcher"
@@ -1050,7 +1051,15 @@ func TestChatAccessOnlyOnSupportedLiveSessions(t *testing.T) {
 		s := sess("demo:a", "/wt/a")
 		s.Agent, s.Archived = tc.agent, tc.archived
 		core := &fakeCore{sessions: []session.Session{s}, alive: map[string]bool{s.ID: tc.live}}
-		if got := Once(core, "", nil).Views[s.ID].Chat; got != tc.want {
+		view := Once(core, "", nil).Views[s.ID]
+		if view.CheckChatReply != (tc.want == "read-only") {
+			t.Errorf("unexpected Codex reply check for %+v", tc)
+		}
+		core.sessions[0].Conversation = &conversation.Reference{Agent: tc.agent, ID: "saved"}
+		if Once(core, "", nil).Views[s.ID].CheckChatReply {
+			t.Error("saved conversations must not advertise verified replies")
+		}
+		if got := view.Chat; got != tc.want {
 			t.Errorf("chat access for %+v = %q", tc, got)
 		}
 	}

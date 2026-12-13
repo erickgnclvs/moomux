@@ -118,7 +118,7 @@ func codexPaneMatches(items []Item, screen string) bool {
 		return false
 	}
 	normalize := func(text string) string { return strings.Join(strings.Fields(text), " ") }
-	var user string
+	var user, previousAnswer string
 	replies := map[string]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
@@ -126,13 +126,16 @@ func codexPaneMatches(items []Item, screen string) bool {
 			if !item.Cut {
 				user = normalize(item.Text)
 			}
+			if i > 0 && items[i-1].Role == "assistant" && !items[i-1].Cut {
+				previousAnswer = normalize(items[i-1].Text)
+			}
 			break
 		}
 		if !item.Cut {
 			replies[normalize(item.Text)] = true
 		}
 	}
-	matchedReply := false
+	matchedReply, shortPrompt := false, false
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
 		if !strings.HasPrefix(line, "› ") && !strings.HasPrefix(line, "• ") {
@@ -140,7 +143,11 @@ func codexPaneMatches(items []Item, screen string) bool {
 		}
 		end := i + 1
 		for end < len(lines) && strings.HasPrefix(lines[end], "  ") {
-			// Codex groups the tool summary under the preceding message.
+			// Codex groups tools under the preceding message and may append
+			// a tip to an answer. Neither is part of the transcript.
+			if strings.HasPrefix(line, "• ") && strings.HasPrefix(lines[end], "  └ Tip: ") {
+				break
+			}
 			if next := strings.TrimSpace(lines[end]); next == "" || strings.HasPrefix(next, "▸ ") {
 				break
 			}
@@ -149,13 +156,25 @@ func codexPaneMatches(items []Item, screen string) bool {
 		_, body, _ := strings.Cut(strings.Join(lines[i:end], " "), " ")
 		msg := normalize(body)
 		substantial := utf8.RuneCountInString(msg) >= 24
+		if shortPrompt {
+			// A short "Continue" during a long turn is insufficient alone.
+			// The immediately preceding message must also be a full match.
+			return substantial && strings.HasPrefix(line, "• ") && msg == previousAnswer
+		}
 		if strings.HasPrefix(line, "› ") {
 			// A sticky prompt at the top can sit directly above part of a
 			// scrolled reply. Require an independent match in that case.
 			if i == 0 && matchedReply && normalize(strings.TrimPrefix(line, "› ")) == user {
 				return true
 			}
-			return user != "" && msg == user && (substantial || matchedReply)
+			if user == "" || msg != user {
+				return false
+			}
+			if substantial || matchedReply {
+				return true
+			}
+			shortPrompt = true
+			continue
 		}
 		if substantial && replies[msg] {
 			matchedReply = true

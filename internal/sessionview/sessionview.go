@@ -46,11 +46,13 @@ import (
 // recompute it.
 type View struct {
 	// Chat is the access a client can offer when opening the session.
-	Chat  string        `json:"chat,omitempty"`
-	ID    string        `json:"id"`
-	State watcher.State `json:"state"`
-	Label string        `json:"label"`
-	Quip  string        `json:"quip"`
+	Chat string `json:"chat,omitempty"`
+	// A reader can ask the host to check reply support for the open thread.
+	CheckChatReply bool          `json:"check_chat_reply,omitempty"`
+	ID             string        `json:"id"`
+	State          watcher.State `json:"state"`
+	Label          string        `json:"label"`
+	Quip           string        `json:"quip"`
 	// Prompt is the session's first prompt: the one captured at creation
 	// time, or — for a session moomux didn't start, or one created before
 	// that was captured — the one recovered from the agent's own logs.
@@ -620,6 +622,7 @@ func (w *Watcher) build() (Snapshot, map[string]watcher.State) {
 				v.Chat = "interactive"
 			case "codex":
 				v.Chat = "read-only"
+				v.CheckChatReply = s.Conversation == nil
 			}
 		}
 		// The prompt captured at creation wins: it is the session's real

@@ -185,7 +185,7 @@ func TestCodexCapturesSameJob(t *testing.T) {
 		if changed && (len(got.Daemon) > 0 || got.Screen != "") {
 			t.Fatal("trusted a capture after the foreground job changed")
 		}
-		if !changed && got.Screen != "marked" {
+		if !changed && (got.Screen != "marked" || got.ClientPID != "600") {
 			t.Fatal("missed the marked pane")
 		}
 	}

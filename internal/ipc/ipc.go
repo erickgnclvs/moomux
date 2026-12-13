@@ -94,7 +94,10 @@ type Args struct {
 	// CodexMessages can offer active conversations in this worktree. Choice
 	// selects one for a read, never for a send, attach or resume.
 	AllowChoices bool   `json:"allow_choices,omitempty"`
+	CheckReply   bool   `json:"check_reply,omitempty"`
 	Choice       string `json:"choice,omitempty"`
+	// A reply names the exact thread returned by CodexMessages.
+	Thread string `json:"thread,omitempty"`
 	// Before is the opaque cursor from Conversation or ConversationHistory.
 	Before string `json:"before,omitempty"`
 	// PendingPrompt matches the open Conversation. Omitting Token previews
@@ -196,6 +199,8 @@ type Result struct {
 	Text      string `json:"text,omitempty"`
 	Token     string `json:"token,omitempty"`
 	StashOnly bool   `json:"stash_only,omitempty"`
+	// The host started a write but did not receive a delivery acknowledgement.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// Patch, Base, Commit and Truncated are Diff's answer: raw `git diff`
 	// text, headers and all; the ref it was taken against (HEAD means
 	// uncommitted work only); the commit it was taken against; and whether

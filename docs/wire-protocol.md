@@ -232,6 +232,9 @@ A live, unarchived session can advertise `views[id].chat` as `interactive`
 (Claude) or `read-only` (Codex). Use this hint for entry and labeling. It
 does not authorize a write or identify an open conversation. Ignore missing
 and unknown values and preserve the client's existing entry behavior.
+When `check_chat_reply` is true, defer the read-only label until
+`CodexMessages` reports access for the open thread. Older clients can
+continue to open it as a reader.
 
 A snapshot is **absolute state, never a delta**. A client that misses one
 loses nothing; the next supersedes it. That's why coalescing a burst is just
@@ -994,7 +997,9 @@ The core can identify the conversation without attaching a terminal.
 It reads the marked pane without sending input. A visible session ID in
 the Codex status screen identifies a verified writer. Otherwise automatic
 selection requires a single eligible writer and a matching message from
-the current turn. Drafts and suggested prompts do not qualify.
+the current turn. A short prompt also requires a full matching answer in
+the current turn or immediately before the prompt. Drafts, suggested
+prompts and unrelated earlier turns do not qualify.
 
 A client that supports the conversation picker can opt in on every read.
 
@@ -1028,7 +1033,7 @@ All paths require a unique rollout under the core's Codex sessions
 directory with matching metadata ID and worktree. For a live lookup, the
 file must also match the open file found through the process check.
 The core never saves a binding or accepts a transcript path from the client.
-There is no attach, resume, send, interrupt or approval action.
+Reading never attaches a terminal, resumes a thread or sends input.
 
 The snapshot contains up to 100 complete messages. It accepts legacy
 `user_message` and `agent_message` events and the text of completed
@@ -1039,6 +1044,34 @@ IDs are byte offsets within this thread. A `cut` item was shortened. `more` indi
 images, raw response items and partial writes are omitted.
 If the core cannot verify a conversation, never substitute another session
 in the same folder.
+
+### `SendCodexReply`
+
+A new client can request a reply check on an automatic read. Only offer
+Send for a nonempty `reply_token`. With `reply_busy: true`, allow drafting
+but wait for a fresh token before enabling Send. If neither field is
+present the chat stays read-only. A picker choice, a saved binding or a
+standalone client without a shared server cannot grant write access.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","allow_choices":true,"check_reply":true}}
+{"result":{"thread":"…","items":[…],"more":false,"reply_token":"…"}}
+{"method":"SendCodexReply","args":{"id":"moomux:a","thread":"…","token":"…","prompt":"Check both files."}}
+{"result":{"ok":true}}
+```
+
+The core verifies the peer PID on the local Codex control socket against
+the pane's connected server. It checks the loaded thread's ID, worktree,
+rollout and status with `thread/read`. When sending, it checks the pane
+and latest message again after connecting. It sends a single `turn/start`
+with plain text for the same idle thread. It never types keys, changes
+permissions, answers approvals or interrupts a turn.
+
+An explicit refusal returns an error. If the request may have reached Codex
+but the acknowledgement is missing, the result is `{"unconfirmed":true}`.
+Refresh the transcript in either success or uncertainty. Never retry a send
+automatically. The core rejects repeated sends for the same revision while
+a write is in flight and for 30 seconds after a possible delivery.
 
 ### `Conversation`: a Claude session as chat, appended
 
