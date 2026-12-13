@@ -1,5 +1,5 @@
 // Package codexserver controls an already loaded Codex thread.
-// It never starts a server, resumes a thread or changes its permissions.
+// It never starts a server or changes thread permissions.
 package codexserver
 
 import (
@@ -26,10 +26,12 @@ type Target struct {
 }
 
 type Client struct {
-	conn              *websocket.Conn
-	target            Target
-	requestID         uint64
-	targetedInterrupt bool
+	conn               *websocket.Conn
+	target             Target
+	requestID          uint64
+	targetedInterrupt  bool
+	questionsSupported bool
+	question           *questionJoin
 }
 
 var (
@@ -84,6 +86,7 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 	var identity struct{ UserAgent string }
 	if json.Unmarshal(initialized, &identity) == nil {
 		c.targetedInterrupt = supportsTargetedInterrupt(identity.UserAgent)
+		c.questionsSupported = supportsQuestions(identity.UserAgent)
 	}
 	return c, nil
 }
@@ -91,24 +94,29 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 // Codex 0.171.0 added a runtime turn ID check. The older listener-only
 // check could accept a stale ID while a different turn was starting.
 func supportsTargetedInterrupt(userAgent string) bool {
+	version, ok := stableVersion(userAgent)
+	return ok && (version[0] > 0 || version[1] >= 171)
+}
+
+func stableVersion(userAgent string) ([3]uint64, bool) {
+	var version [3]uint64
 	product, _, _ := strings.Cut(userAgent, " (")
 	slash := strings.LastIndexByte(product, '/')
 	if slash <= 0 {
-		return false
+		return version, false
 	}
 	parts := strings.Split(product[slash+1:], ".")
 	if len(parts) != 3 {
-		return false
+		return version, false
 	}
-	var version [3]uint64
 	for i, part := range parts {
 		value, err := strconv.ParseUint(part, 10, 64)
 		if err != nil {
-			return false
+			return version, false
 		}
 		version[i] = value
 	}
-	return version[0] > 0 || version[1] >= 171
+	return version, true
 }
 
 func (c *Client) Close() { _ = c.conn.CloseNow() }
@@ -116,6 +124,7 @@ func (c *Client) Close() { _ = c.conn.CloseNow() }
 // ThreadStatus describes a verified, loaded Codex thread.
 type ThreadStatus struct {
 	Active                            bool
+	CanOpenQuestion                   bool
 	waitingOnInput, waitingOnApproval bool
 }
 
@@ -138,33 +147,47 @@ func (s ThreadStatus) WaitReason() string {
 // Status uses thread/read without history or subscriptions. A transcript
 // can exist on disk after the server has unloaded the thread.
 func (c *Client) Status(ctx context.Context) (ThreadStatus, error) {
-	var result struct {
-		Thread struct {
-			ID, Path, CWD, Originator string
-			Ephemeral                 bool
-			Status                    struct {
-				Type        string
-				ActiveFlags json.RawMessage
-			}
-		}
-	}
-	params := map[string]any{"threadId": c.target.Thread, "includeTurns": false}
-	if err := c.call(ctx, "thread/read", params, &result); err != nil {
-		return ThreadStatus{}, ErrUnavailable
-	}
-	t := result.Thread
-	if t.ID != c.target.Thread || t.Originator != "codex-tui" || t.Ephemeral ||
-		!sameFile(t.CWD, c.target.CWD) || !sameFile(t.Path, c.target.Rollout) {
-		return ThreadStatus{}, ErrUnavailable
+	t, err := c.readThread(ctx)
+	if err != nil {
+		return ThreadStatus{}, err
 	}
 	switch t.Status.Type {
 	case "idle":
 		return ThreadStatus{}, nil
 	case "active":
-		return activeStatus(t.Status.ActiveFlags), nil
+		status := activeStatus(t.Status.ActiveFlags)
+		// Optional flags can inform the UI. Only an unambiguous input
+		// wait on a supported server permits an explicit question lookup.
+		status.CanOpenQuestion = c.SupportsQuestions() && inputOnly(t.Status)
+		return status, nil
 	default:
 		return ThreadStatus{}, ErrUnavailable
 	}
+}
+
+func (c *Client) readThread(ctx context.Context) (serverThread, error) {
+	var result struct{ Thread serverThread }
+	params := map[string]any{"threadId": c.target.Thread, "includeTurns": false}
+	if err := c.call(ctx, "thread/read", params, &result); err != nil || !c.matchesThread(result.Thread) {
+		return serverThread{}, ErrUnavailable
+	}
+	return result.Thread, nil
+}
+
+type serverThread struct {
+	ID, Path, CWD, Originator string
+	Ephemeral                 bool
+	Status                    serverThreadStatus
+}
+
+type serverThreadStatus struct {
+	Type        string
+	ActiveFlags json.RawMessage
+}
+
+func (c *Client) matchesThread(t serverThread) bool {
+	return t.ID == c.target.Thread && t.Originator == "codex-tui" && !t.Ephemeral &&
+		sameFile(t.CWD, c.target.CWD) && sameFile(t.Path, c.target.Rollout)
 }
 
 // Flags are optional. An unfamiliar shape or flag leaves the thread status usable.
@@ -291,13 +314,8 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		return err
 	}
 	for {
-		var msg struct {
-			ID     json.RawMessage
-			Method json.RawMessage
-			Result json.RawMessage
-			Error  json.RawMessage
-		}
-		if err := wsjson.Read(ctx, c.conn, &msg); err != nil {
+		msg, err := c.read(ctx)
+		if err != nil {
 			return err
 		}
 		if len(msg.Method) != 0 || string(msg.ID) != id {
@@ -321,4 +339,31 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		}
 		return json.Unmarshal(msg.Result, result)
 	}
+}
+
+type rpcMessage struct {
+	ID     json.RawMessage
+	Method json.RawMessage
+	Params json.RawMessage
+	Result json.RawMessage
+	Error  json.RawMessage
+	raw    json.RawMessage
+}
+
+func (c *Client) read(ctx context.Context) (rpcMessage, error) {
+	var msg rpcMessage
+	if c.question == nil {
+		err := wsjson.Read(ctx, c.conn, &msg)
+		return msg, err
+	}
+	if err := wsjson.Read(ctx, c.conn, &msg.raw); err != nil {
+		return msg, err
+	}
+	if json.Unmarshal(msg.raw, &msg) != nil {
+		return msg, ErrUnavailable
+	}
+	if len(msg.Method) > 0 {
+		c.observeQuestion(msg)
+	}
+	return msg, nil
 }

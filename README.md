@@ -288,6 +288,13 @@ message. Apps with Stop support show **Stop** when Moomux can also verify
 the exact turn on Codex 0.171.0 or later. Stopping leaves your draft intact.
 A conversation you select from a list stays read-only.
 
+When Codex asks a Plan question, apps with question support can offer
+**Answer here**. Open it to check the question. Pick a listed answer to
+send it, or go back to leave it pending. Your draft stays in the message
+box. This works with a single non-secret question on a verified shared
+Codex server running 0.177.4 or later. Handle approvals, custom answers
+and other questions in Codex.
+
 On Linux the shared server check needs `ss` from iproute2. On macOS it
 uses the system `lsof`.
 

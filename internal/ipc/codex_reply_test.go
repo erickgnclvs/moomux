@@ -40,6 +40,7 @@ type replyFixture struct {
 	turnReads   atomic.Int32
 	stops       atomic.Int32
 	onTurns     func()
+	question    questionFixture
 }
 
 // Use a real Unix socket so the peer check and the wire format run together.
@@ -93,6 +94,7 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				ID     int
 				Method string
 				Params map[string]any
+				Result json.RawMessage
 			}
 			if wsjson.Read(ctx, ws, &req) != nil {
 				return
@@ -103,6 +105,9 @@ func newReplyFixture(t *testing.T) *replyFixture {
 			switch req.Method {
 			case "initialize":
 				response["result"] = map[string]string{"userAgent": "codex_cli_rs/0.177.4 (Linux)"}
+				if mode == "older-questions" {
+					response["result"] = map[string]string{"userAgent": "codex_cli_rs/0.177.3 (Linux)"}
+				}
 			case "initialized":
 				continue
 			case "thread/read":
@@ -144,6 +149,20 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				} else {
 					response["result"] = map[string]any{"data": []map[string]string{{"id": turn, "status": "inProgress"}}, "nextCursor": nil}
 				}
+			case "thread/resume":
+				if !reflect.DeepEqual(req.Params, map[string]any{"threadId": replyID, "excludeTurns": true}) {
+					t.Errorf("unexpected resume: %v", req.Params)
+					return
+				}
+				if !f.question.replay(ctx, ws, req.ID, turn, file, work, mode) {
+					return
+				}
+				continue
+			case "": // A response to the question sent by the fixture.
+				if !f.question.answer(t, ctx, ws, req.ID, req.Result, mode) {
+					return
+				}
+				continue
 			case "turn/interrupt":
 				f.stops.Add(1)
 				if !reflect.DeepEqual(req.Params, map[string]any{"threadId": replyID, "turnId": turn}) || turn == "" {
@@ -178,7 +197,8 @@ func newReplyFixture(t *testing.T) *replyFixture {
 				t.Errorf("unexpected method %q", req.Method)
 				return
 			}
-			if wsjson.Write(ctx, ws, map[string]string{"method": "thread/status/changed"}) != nil || wsjson.Write(ctx, ws, response) != nil {
+			update := json.RawMessage(`{"method":"thread/status/changed","params":{"threadId":"unrelated"}}`)
+			if wsjson.Write(ctx, ws, update) != nil || wsjson.Write(ctx, ws, response) != nil {
 				return
 			}
 		}

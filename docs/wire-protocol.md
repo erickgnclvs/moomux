@@ -994,6 +994,8 @@ Scope them to the computer, Moomux session, source and transcript or thread.
 | `waiting_for` on a verified busy page | Explain what the agent needs. This grants no permission to answer. |
 | `reply_token` on an idle automatic read | Offer Send for that thread and message revision. |
 | `actions.stop.token` on an active automatic read | Offer Stop for that turn. Discard the offer when the page or target changes. |
+| `actions.question.token` on a verified input wait | Offer **Answer here**. Only an explicit choice to open it can join the thread to check the question. |
+| An option from `OpenChatQuestion` | Submit that exact option for that exact pending question. Discard options on disconnect or a change of target. |
 
 Request optional checks by name in `check_actions`. Ignore unknown names
 and response fields. When a field is absent, keep reading and omit the
@@ -1232,6 +1234,67 @@ versions could accept a stale turn ID during startup. Compare the
 and the [runtime ID check](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/src/request_processors/turn_processor.rs#L1533-L1615).
 This restriction applies only to Stop. Moomux clients use the returned
 action token for discovery and never compare agent versions.
+
+### `OpenChatQuestion` and `AnswerChatQuestion`
+
+Reading a conversation and joining it are separate operations. The core
+can learn that Codex needs input from a passive read. Only a subscriber
+receives the pending request ID and the exact options. A single turn can
+ask the same question twice, with different request IDs.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","check_reply":true,"check_actions":["stop","question"]}}
+{"result":{"thread":"A","items":[…],"more":false,"reply_busy":true,"waiting_for":"input","actions":{"question":{"token":"Q"},"stop":{"token":"S"}}}}
+{"method":"OpenChatQuestion","args":{"id":"moomux:a","thread":"A","token":"Q"}}
+{"result":{"header":"Album","question":"Which album?","options":[{"label":"Family","description":"Family photos.","token":"F"},{"label":"Trips","description":"Travel photos.","token":"T"}]}}
+{"method":"AnswerChatQuestion","args":{"id":"moomux:a","thread":"A","token":"T"}}
+{"result":{"resolved":true}}
+```
+
+The app requests `question` on an automatic reply check. The core shares
+the existing Stop turn lookup if both actions were requested. A question
+offer requires an active turn with only the input wait flag and a stable
+Codex server at least 0.177.4, the version tested with the local daemon.
+The offer binds the Moomux session, pane client, daemon, rollout, thread
+and turn. It can stay the same across successive questions. The picker,
+history reads and older clients stay passive. If an older core omits
+the action, the app still shows any waiting hint.
+
+Only the user's **Answer here** action calls `OpenChatQuestion`. The core
+checks the pane, peer, loaded thread, wait, active turn and token before
+calling `thread/resume` with only `threadId` and `excludeTurns: true`.
+Codex can also use this method to load an inactive thread. Its protocol
+has no atomic join-if-active operation. The core checks again after
+joining and refuses to use a changed thread or turn. It sends no startup,
+configuration, input or permission changes. It closes the subscription
+after the check. Never call this method from a poll, retry or reconnect.
+
+The core requires Plan mode and one blocking, non-secret
+`item/tool/requestUserInput` question. It offers one to eight distinct
+listed choices. The header and labels are limited to 256 UTF-8 bytes,
+the prompt to 4096 and each optional description to 1024. Treat all
+text as plain text. Leave free text, multiple questions, expiring
+requests and approvals in Codex. Back dismisses the local card.
+
+Only a deliberate choice calls `AnswerChatQuestion`. Its token seals the
+turn and a fingerprint of the exact request, including the typed JSON-RPC
+ID, item, question, option order and selected index. The app sends only
+the session, thread and option token. The core verifies the turn seal
+before joining again on a fresh short-lived connection. The replay must match
+the option token. The core rechecks the pane and live request before
+responding once on that connection. A changed request, lost authority or
+core restart invalidates the options. The reservation covers all devices
+and choices for this request while sending and for 30 seconds after
+possible delivery.
+
+`resolved: true` means Codex closed the request. Another client may have
+answered first. The matching `serverRequest/resolved` notification tells
+both clients only which request closed. Match the thread and typed ID,
+ignoring notification metadata such as `emittedAtMs`. An explicit refusal
+returns an error. A missing matching resolution after sending returns
+`{"unconfirmed":true}`. In every case discard the choices, preserve the
+draft and refresh the ordinary read. A further question needs another
+explicit open. Never replay an answer or fall back to typing keys.
 
 ### `Conversation`: a Claude session as chat, appended
 
