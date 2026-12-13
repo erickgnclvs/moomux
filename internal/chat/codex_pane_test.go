@@ -37,11 +37,48 @@ func TestCodexPaneMatches(t *testing.T) {
 			}
 		})
 	}
+	const tip = "\n  └ Tip: Start a message with / to autocomplete slash commands."
+	short := []Item{{Role: "user", Text: "Confirm the retry."}, {Role: "assistant", Text: answer}}
+	if !codexPaneMatches(short, "› Confirm the retry.\n\n"+reply+tip+composer) {
+		t.Error("a Codex tip hid the complete answer to a short follow-up")
+	}
+	if codexPaneMatches(short, "› A different thread.\n\n"+reply+tip+composer) ||
+		codexPaneMatches(short, "› Confirm the retry.\n\n"+reply+"\n  └ More work to do."+composer) ||
+		codexPaneMatches(short, "› Confirm the retry."+tip+composer) {
+		t.Error("a tip or a partial match identified the wrong chat")
+	}
 	if codexPaneMatches([]Item{{Role: "user", Text: "continue"}}, "› continue"+composer) {
 		t.Fatal("a short acknowledgment matched on its own")
 	}
 	if codexPaneMatches([]Item{{Role: "assistant", Text: answer, Cut: true}}, reply+composer) {
 		t.Fatal("truncated text identified a chat")
+	}
+}
+
+func TestCodexShortFollowUp(t *testing.T) {
+	const previous = "Both files are ready for your review."
+	const composer = "\n\n• Working (9s • esc to interrupt)\n──────────\n› Send a message\n──────────"
+	items := []Item{{Role: "user", Text: "Check the files, please."}, {Role: "assistant", Text: previous}, {Role: "user", Text: "Continue"}}
+	for _, tc := range []struct {
+		screen string
+		ok     bool
+	}{
+		{"• Both files are ready\n  for your review.\n\n  Worked for 2s\n\n› Continue", true},
+		{"• " + previous + "\n\n› A different prompt", false},
+		{"• " + previous + "\n\n› Continue\n  but only the first step", false},
+		{"• " + previous + "\n\n• Another response entirely\n\n› Continue", false},
+		{"• " + previous + "\n\n› Different question\n\n› Continue", false},
+		{"• " + previous, false},
+		{"• Both files are ready\n\n› Continue", false},
+		{"› Continue", false},
+	} {
+		if got := codexPaneMatches(items, tc.screen+composer); got != tc.ok {
+			t.Errorf("matched %t on %q", got, tc.screen)
+		}
+	}
+	items[1].Cut = true
+	if codexPaneMatches(items, "• "+previous+"\n\n› Continue"+composer) {
+		t.Error("a partial previous answer corroborated a short prompt")
 	}
 }
 

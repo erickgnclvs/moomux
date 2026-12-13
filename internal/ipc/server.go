@@ -100,6 +100,9 @@ type Server struct {
 	// ResizeAttach. Entries go when their connection does.
 	attaches sync.Map // string -> *os.File
 
+	// One send per observed conversation revision, including simultaneous clients.
+	codexSends sync.Map
+
 	// maxRequest overrides the package's maxRequest when non-zero. Tests
 	// shrink it: a full-size request takes minutes to encode and decode
 	// under -race.
@@ -871,6 +874,8 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 		return Result{Screens: b.Capture(a.IDs)}, nil
 	case "CodexMessages":
 		return s.codexMessages(a)
+	case "SendCodexReply":
+		return s.sendCodexReply(a)
 	case "ConversationHistory":
 		return s.conversationHistory(a.ID, a.Before)
 	case "PendingPrompt":

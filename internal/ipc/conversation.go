@@ -58,7 +58,7 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 
 // A saved binding always wins. For ordinary launches without one, resolve
 // the foreground process on each read without changing the session.
-func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
+func (s *Server) readCodex(a Args, reply *codexReply) (chat.CodexPage, error) {
 	for _, sess := range s.Backend.Sessions() {
 		if sess.ID != a.ID {
 			continue
@@ -79,9 +79,13 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 				return chat.CodexMessagesForRollout(pane.Rollout, sess.WorktreePath)
 			}
 			if len(pane.Daemon) > 0 {
-				return chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
+				page, err := chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
 					Screen: pane.Screen, AllowChoices: a.AllowChoices, Choice: a.Choice,
 				})
+				if err == nil && a.CheckReply && a.Choice == "" {
+					*reply = replyForPage(sess, pane, page)
+				}
+				return page, err
 			}
 		}
 		if ref == nil || ref.Agent != "codex" || ref.ID == "" {
