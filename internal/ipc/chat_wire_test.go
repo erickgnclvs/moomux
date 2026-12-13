@@ -128,6 +128,79 @@ func TestCodexPickerWire(t *testing.T) {
 	}
 }
 
+func TestCodexHistoryWire(t *testing.T) {
+	f := newCodexHistoryFixture(t)
+	f.pane.Daemon = []string{f.write(t, historyThread, 102)}
+	client, _ := serve(t, f.server)
+	// A picker choice can read history without obtaining any action tokens.
+	open := json.RawMessage(`{"method":"CodexMessages","args":{"id":"demo","allow_choices":true,"choice":"` + historyThread + `","check_reply":true,"check_actions":["stop"]}}`)
+	recent := chatWireResult(t, chatWireCall(t, client, open))
+	before, _ := recent["before"].(string)
+	if recent["more"] != true || before == "" {
+		t.Fatal("expected a cursor on the bounded read")
+	}
+	// A client sends exactly the same request as it would for Claude.
+	pull := func(id string) map[string]any {
+		return chatWireCall(t, client, map[string]any{
+			"method": "ConversationHistory",
+			"args":   map[string]any{"id": id, "before": before},
+		})
+	}
+	older := chatWireResult(t, pull("demo"))
+	items, ok := older["items"].([]any)
+	if _, more := older["before"]; more || older["reset"] != false || older["more"] != false || !ok || len(items) != 2 {
+		t.Fatalf("expected two earlier messages and no more pages, got %v", older)
+	}
+	for i, role := range []string{"user", "assistant"} {
+		item, _ := items[i].(map[string]any)
+		id, _ := item["id"].(string)
+		if id == "" || item["role"] != role || item["kind"] != "text" || item["ts"] != "" || item["text"] != fmt.Sprintf("message %03d", i) {
+			t.Fatalf("wrong historical item %d: %v", i, item)
+		}
+	}
+	for _, page := range []map[string]any{recent, older} {
+		for _, key := range []string{"reply_busy", "reply_token", "actions"} {
+			if _, present := page[key]; present {
+				t.Fatalf("manual history returned %q", key)
+			}
+		}
+	}
+	// Both sessions have an eligible writer in the very same directory.
+	wrong := pull("other")
+	result, _ := wrong["result"].(map[string]any)
+	if msg, _ := wrong["err"].(string); msg == "" || result["items"] != nil || result["before"] != nil {
+		t.Fatalf("reused a cursor across sessions: %v", wrong)
+	}
+
+	// Opaque cursors move with the window. Only the transcript key tells
+	// the reader whether a retained prefix still belongs to this file.
+	key, _ := recent["transcript"].(string)
+	if key == "" {
+		t.Fatal("missing Codex transcript identity")
+	}
+	path := f.pane.Daemon[0]
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(codexHistoryMessage(historyThread, 102) + "\n")
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		t.Fatalf("append: %v, close: %v", err, closeErr)
+	}
+	rolled := chatWireResult(t, chatWireCall(t, client, open))
+	if rolled["transcript"] != key || rolled["before"] == before {
+		t.Fatal("a live append must keep the transcript ID and move the cursor")
+	}
+	if err := os.Rename(path, path+".previous"); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, historyThread, 104)
+	replaced := chatWireResult(t, chatWireCall(t, client, open))
+	if next, _ := replaced["transcript"].(string); next == "" || next == key {
+		t.Fatal("a replacement rollout must invalidate retained messages even if the recent rows overlap")
+	}
+}
+
 func TestSendCodexReplyWire(t *testing.T) {
 	for _, tc := range []struct{ mode, want, absent string }{
 		{mode: "idle", want: "ok", absent: "unconfirmed"},

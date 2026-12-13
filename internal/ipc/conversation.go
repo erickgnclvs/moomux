@@ -45,6 +45,18 @@ func (s *Server) transcriptResolver(id string) (func() (string, error), error) {
 }
 
 func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
+	reader, codex, err := chat.ParseCodexHistory(id, before)
+	if err != nil {
+		return chat.Frame{}, err
+	}
+	if codex {
+		choice := reader.Choice()
+		page, err := s.readCodex(Args{ID: id, AllowChoices: choice != "", Choice: choice}, nil, reader)
+		if err != nil {
+			return chat.Frame{}, err
+		}
+		return chat.Frame{Items: page.Items, More: page.More, Before: page.Before}, nil
+	}
 	resolve, err := s.transcriptResolver(id)
 	if err != nil {
 		return chat.Frame{}, err
@@ -58,7 +70,7 @@ func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
 
 // A saved binding always wins. For ordinary launches without one, resolve
 // the foreground process on each read without changing the session.
-func (s *Server) readCodex(a Args, target *codexPageTarget) (chat.CodexPage, error) {
+func (s *Server) readCodex(a Args, target *codexPageTarget, reader chat.CodexRead) (chat.CodexPage, error) {
 	for _, sess := range s.Backend.Sessions() {
 		if sess.ID != a.ID {
 			continue
@@ -76,14 +88,14 @@ func (s *Server) readCodex(a Args, target *codexPageTarget) (chat.CodexPage, err
 				if a.Choice != "" {
 					return chat.CodexPage{}, errors.New("selected conversation no longer available")
 				}
-				return chat.CodexMessagesForRollout(pane.Rollout, sess.WorktreePath)
+				return reader.RolloutMessages(pane.Rollout, sess.WorktreePath)
 			}
 			if len(pane.Daemon) > 0 {
-				page, err := chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
+				page, err := reader.DaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
 					Screen: pane.Screen, CursorY: pane.CursorY, Columns: pane.Columns,
 					AllowChoices: a.AllowChoices, Choice: a.Choice,
 				})
-				if err == nil && a.CheckReply && a.Choice == "" {
+				if err == nil && target != nil && a.CheckReply && a.Choice == "" {
 					*target = targetForCodexPage(sess, pane, page)
 				}
 				return page, err
@@ -92,7 +104,7 @@ func (s *Server) readCodex(a Args, target *codexPageTarget) (chat.CodexPage, err
 		if ref == nil || ref.Agent != "codex" || ref.ID == "" {
 			return chat.CodexPage{}, errors.New("no saved Codex thread")
 		}
-		return chat.CodexMessages(ref.ID, sess.WorktreePath)
+		return reader.PinnedMessages(ref.ID, sess.WorktreePath)
 	}
 	return chat.CodexPage{}, errors.New("unknown session")
 }

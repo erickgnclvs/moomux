@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +24,9 @@ type CodexPage struct {
 	ReplyToken string                `json:"reply_token,omitempty"`
 	ReplyBusy  bool                  `json:"reply_busy,omitempty"`
 	Thread     string                `json:"thread"`
+	Transcript string                `json:"transcript,omitempty"`
 	More       bool                  `json:"more"`
+	Before     string                `json:"before,omitempty"`
 	Items      []Item                `json:"items"`
 	Choices    []CodexChoice         `json:"choices,omitempty"`
 	Actions    map[string]TurnAction `json:"actions,omitempty"`
@@ -37,19 +37,19 @@ type TurnAction struct {
 	Token string `json:"token"`
 }
 
-// CodexMessages only reads the session's pinned rollout. A directory can
-// contain many threads. Neither mtime nor a matching cwd selects one.
-func CodexMessages(id, cwd string) (CodexPage, error) {
-	return readCodex(cwd, map[string]string{id: ""}, nil)
+// PinnedMessages reads the session's pinned rollout. Neither mtime nor a
+// matching cwd selects a thread.
+func (read CodexRead) PinnedMessages(id, cwd string) (CodexPage, error) {
+	return read.messages(cwd, map[string]string{id: ""}, nil, "pinned", "")
 }
 
-// CodexMessagesForRollout checks that the file found through the live process
-// is the same file we read under the Codex sessions root.
-func CodexMessagesForRollout(path, cwd string) (CodexPage, error) {
+// RolloutMessages checks that the file held by the foreground process is
+// the same file we read under the Codex sessions root.
+func (read CodexRead) RolloutMessages(path, cwd string) (CodexPage, error) {
 	if !filepath.IsAbs(path) {
 		return CodexPage{}, errUnverified
 	}
-	return readCodex(cwd, map[string]string{conversation.CodexRolloutID(path): path}, nil)
+	return read.messages(cwd, map[string]string{conversation.CodexRolloutID(path): path}, nil, "foreground", "")
 }
 
 var errOtherCodex = errors.New("not a top-level Codex terminal chat in this worktree")
@@ -57,7 +57,7 @@ var errOtherCodex = errors.New("not a top-level Codex terminal chat in this work
 // The map gives the observed path for each thread ID, empty for a saved
 // binding. Walk the sessions tree once even if a daemon has many writers.
 // Only read message bodies after finding one eligible transcript.
-func readCodex(cwd string, candidates map[string]string, selection *CodexSelection) (CodexPage, error) {
+func (read CodexRead) messages(cwd string, candidates map[string]string, selection *CodexSelection, source, choice string) (CodexPage, error) {
 	if len(candidates) == 0 || !filepath.IsAbs(cwd) {
 		return CodexPage{}, errUnverified
 	}
@@ -113,6 +113,11 @@ func readCodex(cwd string, candidates map[string]string, selection *CodexSelecti
 		if err != nil {
 			return CodexPage{}, errUnverified
 		}
+		opened, err := file.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			file.Close()
+			return CodexPage{}, errUnverified
+		}
 		started, err := verifyCodex(file, id, candidates[id], expected, selection != nil)
 		if err != nil {
 			file.Close()
@@ -143,17 +148,22 @@ func readCodex(cwd string, candidates map[string]string, selection *CodexSelecti
 	if err != nil {
 		return CodexPage{}, errUnverified
 	}
-	page, err := recentCodex(selected, matches[0].Thread, info.Size())
-	if err != nil {
-		return CodexPage{}, err
-	}
-	if selection != nil && selection.Choice == "" && !codexPaneMatches(page.Items, *selection) {
-		if selection.AllowChoices {
-			return codexChoices(home, matches), nil
+	thread := matches[0].Thread
+	matchPane := selection != nil && selection.Choice == ""
+	var window codexWindow
+	if read.cursor == nil || matchPane {
+		window, err = recentCodex(selected, thread, info.Size())
+		if err != nil {
+			return CodexPage{}, err
 		}
-		return CodexPage{}, errCodexStatus
+		if matchPane && !codexPaneMatches(window.items, *selection) {
+			if selection.AllowChoices {
+				return codexChoices(home, matches), nil
+			}
+			return CodexPage{}, errCodexStatus
+		}
 	}
-	return page, nil
+	return read.page(selected, info, thread, source, choice, window)
 }
 
 func verifyCodex(file *os.File, id, livePath string, expected os.FileInfo, shared bool) (string, error) {
@@ -193,53 +203,6 @@ func verifyCodex(file *os.File, id, livePath string, expected os.FileInfo, share
 		return "", errUnverified
 	}
 	return meta.Payload.Timestamp, nil
-}
-
-// Tool output sometimes pushes even the current prompt out of the last
-// 4 MiB. Extend the read once in that case. Walk complete rows backwards
-// so the limit on returned messages also bounds the number kept in memory.
-func recentCodex(file *os.File, id string, size int64) (CodexPage, error) {
-	const count = 100
-	result := CodexPage{Thread: id, Items: []Item{}}
-	haveUser := false
-	end := size
-scan:
-	for _, window := range []int64{4 << 20, 16 << 20} {
-		start := max(0, size-window)
-		result.More = start > 0
-		data := make([]byte, end-start)
-		if _, err := file.ReadAt(data, start); err != nil {
-			return CodexPage{}, errUnverified
-		}
-		// Skip an unfinished write. The first record may be a fragment
-		// (or the header), so include it again if we extend the window.
-		for i := bytes.LastIndexByte(data, '\n'); i >= 0; {
-			j := bytes.LastIndexByte(data[:i], '\n')
-			if j < 0 {
-				end = start + int64(i) + 1
-				break
-			}
-			line := data[j+1 : i]
-			i = j
-			role, message := codexMessage(line, id)
-			if message == "" {
-				continue
-			}
-			if len(result.Items) == count {
-				result.More = true
-				break scan
-			}
-			haveUser = haveUser || role == "user"
-			text, cut := capText(message)
-			pos := strconv.FormatInt(start+int64(j)+1, 10)
-			result.Items = append(result.Items, Item{ID: pos, Kind: "text", Role: role, Text: text, Cut: cut})
-		}
-		if haveUser || start == 0 {
-			break
-		}
-	}
-	slices.Reverse(result.Items)
-	return result, nil
 }
 
 // Codex writes user_message and agent_message in legacy history, and
