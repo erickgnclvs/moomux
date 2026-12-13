@@ -93,10 +93,11 @@ type Args struct {
 	Prompt  string `json:"prompt,omitempty"`
 	// CodexMessages can offer active conversations in this worktree. Choice
 	// selects one for a read, never for a send, attach or resume.
-	AllowChoices bool   `json:"allow_choices,omitempty"`
-	CheckReply   bool   `json:"check_reply,omitempty"`
-	Choice       string `json:"choice,omitempty"`
-	// A reply names the exact thread returned by CodexMessages.
+	AllowChoices bool     `json:"allow_choices,omitempty"`
+	CheckReply   bool     `json:"check_reply,omitempty"`
+	CheckActions []string `json:"check_actions,omitempty"`
+	Choice       string   `json:"choice,omitempty"`
+	// Reply and turn actions name the exact thread returned by CodexMessages.
 	Thread string `json:"thread,omitempty"`
 	// Before is the opaque cursor from Conversation or ConversationHistory.
 	Before string `json:"before,omitempty"`

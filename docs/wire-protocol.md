@@ -569,7 +569,8 @@ on the connected core. Omit `args` (or send `{}`).
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
-`SendPrompt`, `PendingPrompt`, `SendKeys`, `SendText`, `Interrupt` (see their section below).
+`SendPrompt`, `PendingPrompt`, `SendKeys`, `SendText`, `Interrupt`, `SendCodexReply`,
+`StopChatTurn` (see their sections below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -974,6 +975,42 @@ a second connection. That is deliberate, and it is what makes a phone's
 terminal a `receive`/`write` pair of closures over a socket rather than a
 protocol to implement.
 
+### Chat access and compatibility
+
+The core identifies the conversation and tells the client which actions
+are available. Keep the existing transport for each source. Claude streams
+frames on `Conversation`. Codex returns one bounded `CodexMessages` page.
+Both use `chat.Item`. Keep the wire names and explicit `items: []` and
+`more: false` values. Treat message IDs, cursors and tokens as opaque.
+Scope them to the computer, Moomux session, source and transcript or thread.
+
+| Evidence | What a client can do |
+|---|---|
+| `Watch` reports `chat` and optionally `check_chat_reply` | Offer Chat from the session list. Check the open conversation for access. |
+| A verified read returns messages or a picker | Display the result. A manual selection grants read access only. |
+| `reply_busy: true` | Preserve the draft and wait for a fresh page. Busy alone grants no action. |
+| `reply_token` on an idle automatic read | Offer Send for that thread and message revision. |
+| `actions.stop.token` on an active automatic read | Offer Stop for that turn. Discard the offer when the page or target changes. |
+
+Request optional checks by name in `check_actions`. Ignore unknown names
+and response fields. When a field is absent, keep reading and omit the
+corresponding control. An older core may ignore new arguments. Give a
+new guarded operation its own method so it cannot silently degrade to a
+less specific command. Never use `Interrupt` or send a key as a fallback
+for `StopChatTurn`.
+
+For a chat write, a nonempty top-level `err` takes precedence over
+`result`. Use `code` if supplied and avoid matching prose. `ok: true`
+acknowledges the request. Check the next read to see when the agent finishes. An
+`unconfirmed: true` result or a lost, malformed or contradictory receipt
+after writing means the operation may have taken effect. Refresh the
+conversation and let the user check. Never automatically replay a write.
+
+Future actions need their own verified target and expiry rule. In
+particular, an approval must name the pending request and its allowed
+answers. A session's state, screen text or turn ID cannot identify that
+request. Reading Chat must never start or resume an agent.
+
 ### `CodexMessages` (read only)
 
 ```jsonc
@@ -1080,6 +1117,39 @@ but the acknowledgement is missing, the result is `{"unconfirmed":true}`.
 Refresh the transcript in either success or uncertainty. Never retry a send
 automatically. The core rejects repeated sends for the same revision while
 a write is in flight and for 30 seconds after a possible delivery.
+
+### `StopChatTurn`
+
+An automatic read can opt into Stop alongside the existing reply check.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","check_reply":true,"check_actions":["stop"]}}
+{"result":{"thread":"…","more":false,"items":[…],"reply_busy":true,"actions":{"stop":{"token":"…"}}}}
+{"method":"StopChatTurn","args":{"id":"moomux:a","thread":"…","token":"…"}}
+{"result":{"ok":true}}
+```
+
+The core checks the foreground client's connected server and the same
+thread, rollout and worktree as for Send. It asks the active server for
+the newest turn only (`thread/turns/list` with `limit: 1` and
+`itemsView: "notLoaded"`). The turn must be in progress with a nonempty
+ID. Missing support, a time limit or a failed lookup leaves the page
+readable. A pending send by itself never grants Stop.
+
+The token binds the session, pane client, server, thread, rollout and
+turn. New text during the same turn leaves it valid. The core checks
+the current turn and the pane again before sending one `turn/interrupt`
+with both IDs to the same peer. A stale token fails. Concurrent requests
+for the same server, thread and turn share a reservation across panes.
+After accepted or uncertain delivery, the core holds it for 30 seconds.
+Refresh to see when the turn ends. Keep the draft intact.
+
+Stop requires a stable Codex server reporting at least 0.171.0. Earlier
+versions could accept a stale turn ID during startup. Compare the
+[earlier check](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/app-server/src/request_processors/turn_processor.rs#L1504-L1548)
+and the [runtime ID check](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/src/request_processors/turn_processor.rs#L1533-L1615).
+This restriction applies only to Stop. Moomux clients use the returned
+action token for discovery and never compare agent versions.
 
 ### `Conversation`: a Claude session as chat, appended
 
@@ -1791,10 +1861,11 @@ order, the order belongs in the snapshot.
 
 ## Cross-repo contract
 
-The Mac app ([afitzgerald/moomux-mac](https://github.com/afitzgerald/moomux-mac))
-is a second consumer, in a separate repo, with **no CI link back to this
-one**. It decodes into optionals, so a changed field name doesn't fail — it
-just goes quietly nil.
+The [Moomux app](https://github.com/afitzgerald/moomux) uses a shared Rust
+client and web UI. The [Swift app](https://github.com/afitzgerald/moomux-mac)
+decodes optional fields. Check both clients when changing the wire.
+Each repo runs its own CI. Test with literal JSON on each side so renaming
+a field in a shared struct cannot silently change what a client receives.
 
 ### Migrating the Mac client
 

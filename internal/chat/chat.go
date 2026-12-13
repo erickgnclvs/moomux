@@ -1,6 +1,5 @@
-// Package chat turns a Claude Code transcript into the items a chat view
-// renders. The transcript is Claude's own file, so this is a read-only
-// lens: nothing here writes to it or to the agent.
+// Package chat reads Claude and Codex transcripts into shared chat items.
+// It never writes to an agent or its transcript.
 package chat
 
 import (

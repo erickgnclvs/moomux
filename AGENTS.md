@@ -32,19 +32,22 @@ Send the resulting PNG(s) to the user so they can see the change, the same way y
 
 Forms like the new-session dialog track focus as a plain int (`newFormFocus`) and key several independent switches off it — tab-cycling, typing/left-right handling, and focus-in in `internal/tui/update.go`, but also `focusedOverlayLine` in `internal/tui/view.go` (which decides where the overlay viewport scrolls to keep the focused field visible). A `newFormFocus` value names a field, not a position: the on-screen and tab order is `newFormFields()`, which `renderNewForm` and tab-cycling both walk, so reordering or hiding a row is that one function. The project forms work the same way through `newProjectFocuses`/`editProjectFocuses`. When adding or removing a field, `grep -rn "newFormFocus" internal/tui/*.go` and update every hit, not just the ones in the file you're already touching — a stale `default:` case doesn't fail to compile, it just silently scrolls to the wrong field at runtime, which reads to a user as the whole dialog "resizing" or jumping.
 
-## The macOS app
+## App clients
 
-Lives in its own repo now: [afitzgerald/moomux-mac](https://github.com/afitzgerald/moomux-mac)
-(private). It's a SwiftUI app that drives this same core over the `moomux serve` unix socket
-(`internal/ipc`); its working notes live in that repo's `CLAUDE.md`.
+The [Moomux app](https://github.com/afitzgerald/moomux) shares its Rust
+client across all five platforms. Check `crates/moomux-client/src/actions.rs`
+and `lib.rs` when changing `internal/ipc`, `sessionview.View` or a
+`session.Session` JSON tag. For Chat, also check `ui/claude-conversation.js`
+and `ui/codex-messages.js`. Keep agent-specific verification in the core.
+Test request and response shapes with literal JSON through the socket,
+including an older client and an older core response. Using the same Go
+struct on both sides can hide a renamed field.
 
-`internal/ipc` is a contract with a second client now, in a separate repo with no CI link back to
-this one. Changing a method's shape, or `session.Session`'s JSON tags, breaks the Swift side
-silently — it decodes into optionals, with no automated cross-repo check. Check
-`moomux-mac`'s `Sources/Moomux/Core/Models.swift` by hand when you touch either. Likewise, the Mac
-app attaches sessions with `tmux -CC` (control mode) and parses tmux's line protocol, so it depends
-on the *names* moomux gives tmux sessions — renaming or restructuring `internal/tmux`'s session
-naming is a change the Swift side feels, invisibly.
+The [Swift app](https://github.com/afitzgerald/moomux-mac) also consumes
+`moomux serve`. Check `Sources/MoomuxKit/Core/Models.swift` by hand.
+A changed field silently decodes to nil. The Swift app attaches sessions
+with `tmux -CC` (control mode) and parses tmux's line protocol, so it also
+depends on the session names in `internal/tmux`.
 
 The color palettes are served now too (`config.Themes()`, the `Themes` IPC method) — agent-state
 colors, the theme list, and a `system` name per color so a native front end can use `.accentColor`

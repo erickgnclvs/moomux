@@ -2,6 +2,7 @@ package sessionview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -1037,30 +1038,43 @@ func TestAgentsRideTheSnapshot(t *testing.T) {
 }
 
 func TestChatAccessOnlyOnSupportedLiveSessions(t *testing.T) {
+	// Read the literal keys an older client sees. Decoding a View with
+	// the same Go tags that encoded it would miss a wire rename.
 	for _, tc := range []struct {
 		agent          string
 		live, archived bool
-		want           string
+		chat, check    string // JSON values, or empty for an omitted field
 	}{
-		{"claude", true, false, "interactive"},
-		{"codex", true, false, "read-only"},
-		{"opencode", true, false, ""},
-		{"claude", false, false, ""},
-		{"codex", true, true, ""},
+		{"claude", true, false, `"interactive"`, ""},
+		{"codex", true, false, `"read-only"`, "true"},
+		{"opencode", true, false, "", ""},
+		{"claude", false, false, "", ""},
+		{"codex", false, false, "", ""},
+		{"codex", true, true, "", ""},
 	} {
 		s := sess("demo:a", "/wt/a")
 		s.Agent, s.Archived = tc.agent, tc.archived
 		core := &fakeCore{sessions: []session.Session{s}, alive: map[string]bool{s.ID: tc.live}}
-		view := Once(core, "", nil).Views[s.ID]
-		if view.CheckChatReply != (tc.want == "read-only") {
-			t.Errorf("unexpected Codex reply check for %+v", tc)
+		check := func(wantCheck string) {
+			t.Helper()
+			data, err := json.Marshal(Once(core, "", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot struct {
+				Views map[string]map[string]json.RawMessage `json:"views"`
+			}
+			if err := json.Unmarshal(data, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			view := snapshot.Views[s.ID]
+			if view == nil || string(view["chat"]) != tc.chat || string(view["check_chat_reply"]) != wantCheck ||
+				view["reply_token"] != nil || view["reply_busy"] != nil || view["actions"] != nil {
+				t.Errorf("Watch %+v: want chat=%q check_chat_reply=%q without thread access, got %s", tc, tc.chat, wantCheck, data)
+			}
 		}
+		check(tc.check)
 		core.sessions[0].Conversation = &conversation.Reference{Agent: tc.agent, ID: "saved"}
-		if Once(core, "", nil).Views[s.ID].CheckChatReply {
-			t.Error("saved conversations must not advertise verified replies")
-		}
-		if got := view.Chat; got != tc.want {
-			t.Errorf("chat access for %+v = %q", tc, got)
-		}
+		check("")
 	}
 }

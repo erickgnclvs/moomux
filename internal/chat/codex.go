@@ -23,12 +23,18 @@ var errUnverified = errors.New("cannot verify the saved Codex thread")
 // CodexPage is a bounded snapshot of text in a verified Codex thread.
 type CodexPage struct {
 	// Only an independent check against the live server can enable the composer.
-	ReplyToken string        `json:"reply_token,omitempty"`
-	ReplyBusy  bool          `json:"reply_busy,omitempty"`
-	Thread     string        `json:"thread"`
-	More       bool          `json:"more"`
-	Items      []Item        `json:"items"`
-	Choices    []CodexChoice `json:"choices,omitempty"`
+	ReplyToken string                `json:"reply_token,omitempty"`
+	ReplyBusy  bool                  `json:"reply_busy,omitempty"`
+	Thread     string                `json:"thread"`
+	More       bool                  `json:"more"`
+	Items      []Item                `json:"items"`
+	Choices    []CodexChoice         `json:"choices,omitempty"`
+	Actions    map[string]TurnAction `json:"actions,omitempty"`
+}
+
+// TurnAction permits an operation on the active turn verified by the core.
+type TurnAction struct {
+	Token string `json:"token"`
 }
 
 // CodexMessages only reads the session's pinned rollout. A directory can

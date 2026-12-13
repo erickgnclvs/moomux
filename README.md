@@ -277,6 +277,12 @@ The choice lasts only while you read. Moomux checks the conversation again
 on refresh. Reading never changes which conversation Codex resumes or sends
 input to the session.
 
+When Moomux verifies the active conversation on the shared server, you
+can reply directly in Chat. While Codex works, you can draft the next
+message. Apps with Stop support show **Stop** when Moomux can also verify
+the exact turn on Codex 0.171.0 or later. Stopping leaves your draft intact.
+A conversation you select from a list stays read-only.
+
 On Linux the shared server check needs `ss` from iproute2. On macOS it
 uses the system `lsof`.
 
