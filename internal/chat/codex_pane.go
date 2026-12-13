@@ -25,8 +25,9 @@ type CodexSelection struct {
 	Choice       string
 }
 
-// CodexDaemonMessages checks the live user threads on a shared server.
-func CodexDaemonMessages(paths []string, cwd string, selection CodexSelection) (CodexPage, error) {
+// DaemonMessages checks the live user threads on a shared server.
+func (read CodexRead) DaemonMessages(paths []string, cwd string, selection CodexSelection) (CodexPage, error) {
+	choice := selection.Choice
 	// Keep the existing exact-ID path for older clients. A choice can
 	// never override an ID the pane has already established.
 	shown := codexStatusID(selection.Screen)
@@ -47,7 +48,7 @@ func CodexDaemonMessages(paths []string, cwd string, selection CodexSelection) (
 		}
 		candidates[id] = path
 	}
-	return readCodex(cwd, candidates, &selection)
+	return read.messages(cwd, candidates, &selection, "daemon", choice)
 }
 
 // Only inspect the open /status modal. A UUID in output, a title, a resume

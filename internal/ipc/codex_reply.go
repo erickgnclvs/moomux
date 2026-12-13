@@ -53,7 +53,7 @@ func codexToken(parts ...any) string {
 
 func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 	var observed codexPageTarget
-	page, err := s.readCodex(a, &observed)
+	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID})
 	if err != nil || observed.replyToken == "" {
 		return page, err
 	}
@@ -88,7 +88,7 @@ var errCodexChanged = errors.New("can’t verify this Codex conversation. Check 
 
 func (s *Server) checkCodexReply(a Args) (codexserver.Target, error) {
 	var observed codexPageTarget
-	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &observed)
+	_, err := s.readCodex(Args{ID: a.ID, CheckReply: true}, &observed, chat.CodexRead{})
 	if err != nil || observed.replyToken == "" || observed.replyToken != a.Token || observed.target.Thread != a.Thread {
 		return codexserver.Target{}, errCodexChanged
 	}
