@@ -208,6 +208,7 @@ the joined state, so a parked session's cow told the Mac app it was working).
       "label":    "mooing for you",
       "quip":     "moo-ve this along, please",
       "prompt":   "fix the thing",
+      "chat":     "interactive",
       "git_ok":   true,
       "dirty":    true,
       "pr":       {"state": "OPEN", "mergeable": "MERGEABLE", "ci": "PASSING", "unresolved": 0}
@@ -226,6 +227,11 @@ the joined state, so a parked session's cow told the Mac app it was working).
   "err": ""                                // a scan failure, as text
 }
 ```
+
+A live, unarchived session can advertise `views[id].chat` as `interactive`
+(Claude) or `read-only` (Codex). Use this hint for entry and labeling. It
+does not authorize a write or identify an open conversation. Ignore missing
+and unknown values and preserve the client's existing entry behavior.
 
 A snapshot is **absolute state, never a delta**. A client that misses one
 loses nothing; the next supersedes it. That's why coalescing a burst is just
@@ -560,7 +566,7 @@ on the connected core. Omit `args` (or send `{}`).
 
 **Session lifecycle** — `CreateSession`, `EnsureTmux`, `StartFresh`, `DeleteSession`,
 `KillTmux` (park), `Review`, `SelectWindow`, `ResizeAttach` (see `Attach` below),
-`SendPrompt`, `SendKeys`, `SendText`, `Interrupt` (see their section below).
+`SendPrompt`, `PendingPrompt`, `SendKeys`, `SendText`, `Interrupt` (see their section below).
 
 `StartFresh` takes `args.id` and `args.agent` and returns `result.hint`.
 It validates the agent and refuses a live session, including a live session
@@ -1192,12 +1198,38 @@ stay one session. Claude only: one running in the pane now, as the
 shows no other agent.
 
 `SendPrompt` types `prompt` into Claude Code's input box and submits it,
-pressing Enter again if the box hasn't emptied. It refuses when a menu is
+retrying Enter only while the same text remains and Claude is idle. Claude
+can restore another draft immediately after accepting a message. The
+conversation echo confirms delivery. It refuses when a menu is
 open, or when the box holds text typed in the terminal (a dim suggestion in
 an empty box doesn't count), rather than send that text along. Each Enter
 waits until the box shows the text; if a menu opens first, the send stops
 with an error and leaves the text in the box, since the menu would take
 Enter as a pick.
+
+### `PendingPrompt` — inspect and set aside an unsent Claude draft
+
+```jsonc
+{"method":"PendingPrompt","args":{"id":"moomux:a","transcript":"…"}}
+{"result":{"ok":true,"text":"the interrupted message","token":"…"}}
+{"method":"PendingPrompt","args":{"id":"moomux:a","transcript":"…","token":"…"}}
+{"result":{"ok":true}}
+```
+
+Use the opaque `transcript` from the current `Conversation` reset.
+The first request only inspects the input. An empty prompt returns just
+`ok`. Present the visible text and require an explicit choice before
+returning a nonempty `token`. The host rechecks the session, the live
+Claude pane, the transcript and the rendered input. It rejects ambiguous
+identity, hidden attachments, a working turn, a menu or a changed preview.
+For visible text it clears once with Ctrl+C. A folded paste sets
+`stash_only: true` in the preview. Offer only to keep it in Claude for one
+send. The host uses Ctrl+S to stash the original, which Claude can restore
+after that send. Never put a placeholder in the editable draft. Both paths
+check for an empty prompt and never press Enter. If confirmation fails or the connection drops, check the
+prompt again. Keep the local draft and let the user decide what to send.
+
+### Menu answers and Stop
 
 `SendKeys` presses `keys` to answer a menu: a question, a permission prompt,
 a plan to approve. Each one is a tmux key name from `1`-`9`, `Enter`,

@@ -97,6 +97,10 @@ type Args struct {
 	Choice       string `json:"choice,omitempty"`
 	// Before is the opaque cursor from Conversation or ConversationHistory.
 	Before string `json:"before,omitempty"`
+	// PendingPrompt matches the open Conversation. Omitting Token previews
+	// the input. A nonempty Token confirms setting aside exactly that input.
+	Transcript string `json:"transcript,omitempty"`
+	Token      string `json:"token,omitempty"`
 	// Keys is SendKeys': tmux key names a Claude Code menu takes.
 	Keys []string `json:"keys,omitempty"`
 	// Key and Text are SendText's: the menu option that takes typed text,
@@ -188,7 +192,10 @@ type Result struct {
 	Data []byte `json:"data,omitempty"`
 	// Text is Transcribe's answer: what was said, on one line, for the
 	// person to edit before sending.
-	Text string `json:"text,omitempty"`
+	// PendingPrompt returns the preview in Text and its opaque revision in Token.
+	Text      string `json:"text,omitempty"`
+	Token     string `json:"token,omitempty"`
+	StashOnly bool   `json:"stash_only,omitempty"`
 	// Patch, Base, Commit and Truncated are Diff's answer: raw `git diff`
 	// text, headers and all; the ref it was taken against (HEAD means
 	// uncommitted work only); the commit it was taken against; and whether

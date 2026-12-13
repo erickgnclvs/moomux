@@ -41,6 +41,10 @@ import (
 )
 
 type App struct {
+	// Avoid interleaving a paste or a second confirmation with a prompt
+	// recovery in this session. Other sessions stay independent.
+	promptWrites sync.Map
+
 	Cfg          *config.Config
 	CfgPath      string
 	Store        *session.Store

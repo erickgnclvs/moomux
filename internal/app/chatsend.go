@@ -36,11 +36,9 @@ var (
 // maxAnswer is the most characters SendText types: one answer, not a prompt.
 const maxAnswer = 1000
 
-// promptBox reads Claude Code's input box from a capture taken with its
-// styles: the lines between the screen's last two rules. ok is false when
-// no input box shows, which is when a menu is open. typed is the text in
-// the box, without the dim suggestion an empty one can show.
-func promptBox(screen string) (typed string, ok bool) {
+// promptLines keeps the exact rendered input, including whitespace and the
+// cursor. A menu or a partial capture without the prompt has no input box.
+func promptLines(screen string) []string {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	var rules []int
 	for i, l := range lines {
@@ -49,10 +47,19 @@ func promptBox(screen string) (typed string, ok bool) {
 		}
 	}
 	if len(rules) < 2 {
-		return "", false
+		return nil
 	}
 	box := lines[rules[len(rules)-2]+1 : rules[len(rules)-1]]
 	if len(box) == 0 || !strings.HasPrefix(strings.TrimSpace(escape.ReplaceAllString(box[0], "")), "❯") {
+		return nil
+	}
+	return box
+}
+
+// promptBox ignores the dim suggestion an empty input can show.
+func promptBox(screen string) (typed string, ok bool) {
+	box := promptLines(screen)
+	if box == nil {
 		return "", false
 	}
 	var text []string
@@ -89,6 +96,8 @@ func (a *App) chatSession(id string) (session.Session, error) {
 	return s, nil
 }
 
+var errPromptBusy = errors.New("the prompt is changing; try again in a moment")
+
 // SendPrompt types prompt into the session's Claude Code input box and
 // submits it, as typing it in the terminal would. It refuses when a menu is
 // open or the box already holds text typed in the terminal, which it would
@@ -97,6 +106,10 @@ func (a *App) SendPrompt(id, prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return errors.New("nothing to send")
 	}
+	if _, busy := a.promptWrites.LoadOrStore(id, true); busy {
+		return errPromptBusy
+	}
+	defer a.promptWrites.Delete(id)
 	s, err := a.chatSession(id)
 	if err != nil {
 		return err
@@ -119,7 +132,9 @@ func (a *App) SendPrompt(id, prompt string) error {
 	// into the box showing the text: a menu that opened since would take it
 	// as a pick of its focused option, such as a permission prompt's "1. Yes".
 	// The paste can take a moment to show, and an Enter that lands while it
-	// still renders is lost, so wait for the text and press again if it stays.
+	// still renders is lost. Retry only while that same input remains:
+	// Claude may restore a stashed draft immediately after taking ours.
+	var submitted string
 	presses, waited := 0, 0
 	for {
 		time.Sleep(paneStablePoll)
@@ -129,8 +144,8 @@ func (a *App) SendPrompt(id, prompt string) error {
 		}
 		typed, ok := promptBox(cur)
 		switch {
-		case presses > 0 && (!ok || typed == ""):
-			return nil // sent; a menu may have opened after it
+		case presses > 0 && (!ok || strings.Join(promptLines(cur), "\n") != submitted || working(cur)):
+			return nil // only the transcript confirms delivery
 		case !ok:
 			return errors.New("a menu opened before the message was sent; answer it, then press Enter in the terminal")
 		case waited < enterConfirmPolls && (presses > 0 || typed == ""):
@@ -139,6 +154,7 @@ func (a *App) SendPrompt(id, prompt string) error {
 		case presses > enterConfirmRetries || typed == "":
 			return errors.New("the message is in the terminal's prompt but didn't send; press Enter there")
 		}
+		submitted = strings.Join(promptLines(cur), "\n")
 		if err := a.Tmux.PressEnter(s.TmuxSession); err != nil {
 			return err
 		}

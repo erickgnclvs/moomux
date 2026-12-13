@@ -41,6 +41,13 @@ type Frame struct {
 	Recap      *Recap `json:"recap,omitempty"`
 }
 
+// TranscriptID is the opaque identity of one Conversation stream. A fork can
+// share every item ID with its parent. Do not expose the file path to clients.
+func TranscriptID(path string) string {
+	digest := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(digest[:])
+}
+
 // Follow streams the transcript resolve names to emit: first a reset with
 // the newest backlog items, then each batch of complete lines Claude
 // appends. A half-written line is left until its newline arrives. A file
@@ -66,10 +73,7 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 			return err
 		}
 		path, off = p, end
-		// A fork can share every item ID with its parent. Send a stable opaque
-		// key for local read positions without revealing the transcript path.
-		digest := sha256.Sum256([]byte(p))
-		frame.Transcript = hex.EncodeToString(digest[:])
+		frame.Transcript = TranscriptID(p)
 		frame.Reset = true
 		showRecap = frame.More
 		if showRecap {

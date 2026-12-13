@@ -131,6 +131,20 @@ func ClaudeSaved(cwd, id string) (bool, error) {
 // any other tmux pane is never used; a record with no pane (an older
 // Claude, or one outside tmux) counts only when no record is this session's.
 func ClaudeTranscript(cwd, tmuxSession string, panes []string, pinnedID string) (string, error) {
+	return claudeTranscript(cwd, tmuxSession, panes, pinnedID, "")
+}
+
+// ClaudePaneTranscript requires a unique live record for the exact pane.
+// A pinned conversation, a session name or a shared cwd is fine for display
+// but cannot authorize editing a particular input box.
+func ClaudePaneTranscript(cwd, pane string) (string, error) {
+	if pane == "" {
+		return "", errors.New("missing Claude pane")
+	}
+	return claudeTranscript(cwd, "", []string{pane}, "", pane)
+}
+
+func claudeTranscript(cwd, tmuxSession string, panes []string, pinnedID, requiredPane string) (string, error) {
 	root, err := claudeDir()
 	if err != nil {
 		return "", err
@@ -141,6 +155,14 @@ func ClaudeTranscript(cwd, tmuxSession string, panes []string, pinnedID string) 
 	for _, live := range ClaudeRunning() {
 		if !slices.Contains(paths, filepath.Clean(live.CWD)) {
 			continue
+		}
+		if requiredPane != "" {
+			if !strings.HasSuffix(live.Tmux, "."+requiredPane) {
+				continue
+			}
+			if id != "" {
+				return "", errors.New("ambiguous Claude pane")
+			}
 		}
 		r := 0
 		if live.Tmux != "" {

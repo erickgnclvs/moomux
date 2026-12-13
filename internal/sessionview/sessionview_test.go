@@ -1034,3 +1034,24 @@ func TestAgentsRideTheSnapshot(t *testing.T) {
 		t.Fatalf("after models.json changed: Agents[0].Models = %v, want %v", got, models)
 	}
 }
+
+func TestChatAccessOnlyOnSupportedLiveSessions(t *testing.T) {
+	for _, tc := range []struct {
+		agent          string
+		live, archived bool
+		want           string
+	}{
+		{"claude", true, false, "interactive"},
+		{"codex", true, false, "read-only"},
+		{"opencode", true, false, ""},
+		{"claude", false, false, ""},
+		{"codex", true, true, ""},
+	} {
+		s := sess("demo:a", "/wt/a")
+		s.Agent, s.Archived = tc.agent, tc.archived
+		core := &fakeCore{sessions: []session.Session{s}, alive: map[string]bool{s.ID: tc.live}}
+		if got := Once(core, "", nil).Views[s.ID].Chat; got != tc.want {
+			t.Errorf("chat access for %+v = %q", tc, got)
+		}
+	}
+}
