@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/erickgnclvs/moomux/internal/chat"
 	"github.com/erickgnclvs/moomux/internal/session"
 )
 
@@ -101,7 +102,8 @@ var errPromptBusy = errors.New("the prompt is changing; try again in a moment")
 // SendPrompt types prompt into the session's Claude Code input box and
 // submits it, as typing it in the terminal would. It refuses when a menu is
 // open or the box already holds text typed in the terminal, which it would
-// otherwise send along with prompt.
+// otherwise send along with prompt. It returns chat.ErrPromptUnconfirmed
+// if Enter may have reached Claude but the pane could not verify it.
 func (a *App) SendPrompt(id, prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return errors.New("nothing to send")
@@ -140,6 +142,9 @@ func (a *App) SendPrompt(id, prompt string) error {
 		time.Sleep(paneStablePoll)
 		cur, err := a.Tmux.CapturePaneStyled(s.TmuxSession)
 		if err != nil {
+			if presses > 0 {
+				return fmt.Errorf("%w: %w", chat.ErrPromptUnconfirmed, err)
+			}
 			return err
 		}
 		typed, ok := promptBox(cur)
@@ -156,7 +161,7 @@ func (a *App) SendPrompt(id, prompt string) error {
 		}
 		submitted = strings.Join(promptLines(cur), "\n")
 		if err := a.Tmux.PressEnter(s.TmuxSession); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", chat.ErrPromptUnconfirmed, err)
 		}
 		presses, waited = presses+1, 0
 	}

@@ -896,6 +896,9 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 			return Result{}, errors.New("server cannot send to sessions")
 		}
 		if err := s.SendPrompt(a.ID, a.Prompt); err != nil {
+			if errors.Is(err, chat.ErrPromptUnconfirmed) {
+				return Result{Unconfirmed: true}, nil
+			}
 			return Result{}, err
 		}
 		return Result{OK: true}, nil

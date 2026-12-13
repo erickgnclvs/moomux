@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,67 @@ func TestSendPromptPastesAndSubmits(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("pressed Enter more than once: %q", got)
+	}
+}
+
+type chatTestRunnerFunc func(args ...string) (string, error)
+
+func (f chatTestRunnerFunc) Run(args ...string) (string, error) {
+	return f(args...)
+}
+
+func TestSendPromptTransportFailure(t *testing.T) {
+	transportErr := errors.New("lost tmux response")
+	for _, tc := range []struct {
+		name             string
+		failCapture      int
+		failEnter        bool
+		wantUnconfirmed  bool
+		captures, enters int
+	}{
+		{name: "capture before Enter", failCapture: 2, captures: 2},
+		{name: "Enter", failEnter: true, wantUnconfirmed: true, captures: 2, enters: 1},
+		{name: "capture after Enter", failCapture: 3, wantUnconfirmed: true, captures: 3, enters: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tm, id := chatApp(t, "")
+			typed := strings.Replace(screenIdle, "❯ ", "❯ fix the test", 1)
+			tm.seq = map[string][]string{captureStyled: {screenIdle, typed, screenIdle}}
+			captures, enters := 0, 0
+			a.Tmux.Runner = chatTestRunnerFunc(func(args ...string) (string, error) {
+				out, err := tm.Run(args...)
+				switch strings.Join(args, " ") {
+				case captureStyled:
+					captures++
+					if captures == tc.failCapture {
+						return "", transportErr
+					}
+				case "send-keys -t =moomux-chat:^ Enter":
+					enters++
+					if tc.failEnter && enters == 1 {
+						return "", transportErr
+					}
+				}
+				return out, err
+			})
+			err := a.SendPrompt(id, "fix the test")
+			if !errors.Is(err, transportErr) || errors.Is(err, chat.ErrPromptUnconfirmed) != tc.wantUnconfirmed {
+				t.Errorf("SendPrompt = %v, want transport error (unconfirmed = %t)", err, tc.wantUnconfirmed)
+			}
+			if captures != tc.captures || enters != tc.enters {
+				t.Errorf("got %d captures and %d Enter commands, want %d and %d", captures, enters, tc.captures, tc.enters)
+			}
+		})
+	}
+}
+
+func TestSendPromptReportsUnchangedPrompt(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	typed := strings.Replace(screenIdle, "❯ ", "❯ fix the test", 1)
+	tm.seq = map[string][]string{captureStyled: {screenIdle, typed}}
+	err := a.SendPrompt(id, "fix the test")
+	if err == nil || errors.Is(err, chat.ErrPromptUnconfirmed) || !strings.Contains(err.Error(), "didn't send") {
+		t.Fatalf("SendPrompt = %v, want a known submission failure", err)
 	}
 }
 

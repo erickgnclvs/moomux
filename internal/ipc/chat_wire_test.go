@@ -5,12 +5,14 @@ package ipc
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/erickgnclvs/moomux/internal/chat"
 	"github.com/erickgnclvs/moomux/internal/prompt"
 	"github.com/erickgnclvs/moomux/internal/session"
 )
@@ -167,6 +169,43 @@ func TestSendCodexReplyWire(t *testing.T) {
 			result := chatWireResult(t, chatWireCall(t, client, send))
 			if _, ok := result[tc.absent]; result[tc.want] != true || ok || f.starts.Load() != 1 {
 				t.Fatalf("expected %q=true with %q absent and one send, got %v", tc.want, tc.absent, result)
+			}
+		})
+	}
+}
+
+func TestSendPromptWire(t *testing.T) {
+	const refusal = "a menu is open in the terminal"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "success", want: "ok"},
+		{name: "unconfirmed", err: fmt.Errorf("capture failed: %w", chat.ErrPromptUnconfirmed), want: "unconfirmed"},
+		{name: "refused", err: errors.New(refusal)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := serve(t, &Server{SendPrompt: func(id, prompt string) error {
+				if id != "moomux:a" || prompt != "fix the test" {
+					return fmt.Errorf("unexpected prompt %q for session %q", prompt, id)
+				}
+				return tc.err
+			}})
+			request := json.RawMessage(`{"method":"SendPrompt","args":{"id":"moomux:a","prompt":"fix the test"}}`)
+			reply := chatWireCall(t, client, request)
+			if tc.want == "" {
+				result, _ := reply["result"].(map[string]any)
+				_, hasOK := result["ok"]
+				_, hasUnconfirmed := result["unconfirmed"]
+				if reply["err"] != refusal || hasOK || hasUnconfirmed {
+					t.Fatalf("expected a refusal without a delivery result, got %v", reply)
+				}
+				return
+			}
+			result := chatWireResult(t, reply)
+			if len(result) != 1 || result[tc.want] != true {
+				t.Fatalf("expected a result with only %q=true, got %v", tc.want, result)
 			}
 		})
 	}

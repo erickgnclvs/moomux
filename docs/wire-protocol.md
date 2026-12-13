@@ -1142,7 +1142,13 @@ the current turn and the pane again before sending one `turn/interrupt`
 with both IDs to the same peer. A stale token fails. Concurrent requests
 for the same server, thread and turn share a reservation across panes.
 After accepted or uncertain delivery, the core holds it for 30 seconds.
-Refresh to see when the turn ends. Keep the draft intact.
+Keep the draft intact.
+
+An `ok` receipt means Codex acknowledged the request. The turn can also
+finish naturally while Stop is in flight. Refresh the conversation. A
+queued message may already have started a new turn, with a different
+token. Never repeat Stop or carry the previous request over to that turn.
+Only a new user action can use the new token.
 
 Stop requires a stable Codex server reporting at least 0.171.0. Earlier
 versions could accept a stale turn ID during startup. Compare the
@@ -1298,8 +1304,11 @@ stops reading is dropped rather than holding a goroutine forever.
 {"method": "SendKeys", "args": {"id": "moomux:a", "keys": ["2"]}}
 {"method": "SendText", "args": {"id": "moomux:a", "key": "3", "text": "2 days"}}
 {"method": "Interrupt", "args": {"id": "moomux:a"}}
-// each answers
+// success
 {"result": {"ok": true}}
+// SendPrompt only, when Enter may have submitted the prompt
+{"result": {"unconfirmed": true}}
+// refusal
 {"err": "a menu is open in the terminal; answer it first"}
 ```
 
@@ -1317,6 +1326,15 @@ an empty box doesn't count), rather than send that text along. Each Enter
 waits until the box shows the text; if a menu opens first, the send stops
 with an error and leaves the text in the box, since the menu would take
 Enter as a pick.
+
+If the Enter command fails or the core loses the pane after pressing
+Enter, the core sends no more keys and returns `{"unconfirmed":true}`
+in `result`. Keep the message pending until the transcript confirms
+it. Restoring it to the editable draft could send it twice.
+
+A refusal before Enter still returns an error. If the same prompt stays
+visible and idle through all retries, the core reports that it remains
+in the input box.
 
 ### `PendingPrompt` — inspect and set aside an unsent Claude draft
 
