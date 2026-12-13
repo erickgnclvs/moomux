@@ -980,7 +980,8 @@ protocol to implement.
 The core identifies the conversation and tells the client which actions
 are available. Keep the existing transport for each source. Claude streams
 frames on `Conversation`. Codex returns one bounded `CodexMessages` page.
-Both use `chat.Item`. Keep the wire names and explicit `items: []` and
+Both use `chat.Item` and the same `ConversationHistory` pull for older
+messages. Keep the wire names and explicit `items: []` and
 `more: false` values. Treat message IDs, cursors and tokens as opaque.
 Scope them to the computer, Moomux session, source and transcript or thread.
 
@@ -988,6 +989,7 @@ Scope them to the computer, Moomux session, source and transcript or thread.
 |---|---|
 | `Watch` reports `chat` and optionally `check_chat_reply` | Offer Chat from the session list. Check the open conversation for access. |
 | A verified read returns messages or a picker | Display the result. A manual selection grants read access only. |
+| `more: true` and a nonempty `before` | Read the previous page on request. The cursor grants no write access. |
 | `reply_busy: true` | Preserve the draft and wait for a fresh page. Busy alone grants no action. |
 | `reply_token` on an idle automatic read | Offer Send for that thread and message revision. |
 | `actions.stop.token` on an active automatic read | Offer Stop for that turn. Discard the offer when the page or target changes. |
@@ -1089,6 +1091,48 @@ IDs are byte offsets within this thread. A `cut` item was shortened. `more` indi
 images, raw response items and partial writes are omitted.
 If the core cannot verify a conversation, never substitute another session
 in the same folder.
+
+#### Earlier Codex messages
+
+A page can include `before` when the core has found an earlier complete
+text message. Send the cursor unchanged with the same Moomux session ID.
+Use the existing method and frame shape for both agents. Keep the search
+text on the client.
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a"}}
+{"result":{"thread":"…","transcript":"…","more":true,"before":"…","items":[ /* recent messages */ ]}}
+{"method":"ConversationHistory","args":{"id":"moomux:a","before":"…"}}
+{"result":{"reset":false,"more":false,"items":[{"id":"128","kind":"text","role":"user","ts":"","text":"Check the preview."}]}}
+```
+
+Each pull returns up to 100 messages in chronological order, strictly
+before the first message of the previous page. Prepend those items. Keep
+refreshing `CodexMessages` for new messages and current access. Only that
+live read can enable Send or Stop. A history pull never consults the
+control socket. A picker choice stays read-only.
+
+The opaque `transcript` key on a Codex snapshot identifies the file and
+the lifetime of its cursors. It stays fixed as the window advances. Keep
+older pages only while that key matches and the recent messages overlap
+in order. If the key changes or disappears, replace the displayed history
+and discard pending pulls. The thread still identifies the conversation
+for replies and drafts. Never send a transcript key as a cursor or token.
+
+The core authenticates the cursor and rechecks the live session, the
+original selection, the rollout file and the boundary record. Appending
+new messages leaves an earlier boundary valid. A changed boundary, a
+different session or a core restart invalidates the cursor. On a failed
+pull, ignore any result and keep the displayed messages. Start again
+from a fresh read if the cursor has expired. Discard outstanding pulls
+when the conversation changes.
+
+Each earlier page scans at most 16 MiB before its boundary. The core can
+also check the recent window to verify the pane and look up to 16 MiB
+behind the oldest returned message to confirm a next page exists. If no
+earlier text is within reach, or the host predates Codex history, a page
+can have `more: true` without a cursor. Show that the search covers only the loaded messages. A client
+must never construct its own cursor or guess that it reached the start.
 
 ### `SendCodexReply`
 
@@ -1238,9 +1282,10 @@ even if the boundary falls in the middle of an entry.
 ```
 
 Prepend only the result of this pull. Keep receiving live appends on the
-stream. Every page with `more: true` supplies a new `before`. The oldest
-page omits it. An older core sends `more` without a cursor, so the client
-can still offer Terminal. The core resolves the session afresh for each pull.
+stream. Each Claude page with `more: true` supplies a new `before`. The
+oldest page omits it. An older core can send `more` without a cursor. In
+that case limit search to the loaded messages. The core resolves the
+session afresh for each pull.
 A cursor identifies the transcript path, item ordinal and ID without exposing
 a path or accepting one from the client. A missing boundary or a different
 transcript is an error. Discard any outstanding page on a stream reset.

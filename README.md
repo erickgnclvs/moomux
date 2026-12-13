@@ -277,6 +277,11 @@ The choice lasts only while you read. Moomux checks the conversation again
 on refresh. Reading never changes which conversation Codex resumes or sends
 input to the session.
 
+Chat opens with up to 100 recent messages. When earlier text is available,
+use **Load earlier messages** to read further back or **Search earlier**
+in Find to look for a match. This also works in a conversation you picked
+for reading. Search terms stay on your device.
+
 When Moomux verifies the active conversation on the shared server, you
 can reply directly in Chat. While Codex works, you can draft the next
 message. Apps with Stop support show **Stop** when Moomux can also verify
