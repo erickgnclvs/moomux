@@ -267,18 +267,18 @@ The chorded keys have plain-letter alternates for keyboards that can't send modi
 
 ## Codex chat
 
-Moomux opens a read-only chat when it can verify the conversation shown
-in Terminal. This also works for existing sessions that use the shared
-Codex server. Open **Codex chat** while a recent message is visible.
+In the Moomux app, choose **Open in Chat** from the session menu. You can
+read Codex messages without opening a terminal. Moomux opens the conversation
+when it can identify it. If the shared Codex server has multiple conversations
+in that folder, select one by name and start time. Use **Switch chat** to
+choose again.
 
-If Moomux asks you to confirm the chat, enter `/status` in Codex and open
-the **Session** tab. Leave the session ID visible. Choose **Retry** if the
-reader is beside Terminal, or reopen **Codex chat** if you closed it.
-This lets Moomux check the ID even when two chats share the same folder.
-Moomux never types into Terminal or saves a link when you read a chat.
+The choice lasts only while you read. Moomux checks the conversation again
+on refresh. Reading never changes which conversation Codex resumes or sends
+input to the session.
 
 On Linux the shared server check needs `ss` from iproute2. On macOS it
-uses the system `lsof`. If the check is unavailable, keep using Terminal.
+uses the system `lsof`.
 
 To give each Codex session its own process, go to **Edit Project** &rarr;
 **More options** and turn on **Run Codex separately**. This applies to new

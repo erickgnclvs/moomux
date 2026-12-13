@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/erickgnclvs/moomux/internal/conversation"
 )
@@ -21,15 +22,16 @@ var errUnverified = errors.New("cannot verify the saved Codex thread")
 
 // CodexPage is a bounded snapshot of text in a verified Codex thread.
 type CodexPage struct {
-	Thread string `json:"thread"`
-	More   bool   `json:"more"`
-	Items  []Item `json:"items"`
+	Thread  string        `json:"thread"`
+	More    bool          `json:"more"`
+	Items   []Item        `json:"items"`
+	Choices []CodexChoice `json:"choices,omitempty"`
 }
 
 // CodexMessages only reads the session's pinned rollout. A directory can
 // contain many threads. Neither mtime nor a matching cwd selects one.
 func CodexMessages(id, cwd string) (CodexPage, error) {
-	return readCodex(cwd, map[string]string{id: ""}, false)
+	return readCodex(cwd, map[string]string{id: ""}, nil)
 }
 
 // CodexMessagesForRollout checks that the file found through the live process
@@ -38,7 +40,7 @@ func CodexMessagesForRollout(path, cwd string) (CodexPage, error) {
 	if !filepath.IsAbs(path) {
 		return CodexPage{}, errUnverified
 	}
-	return readCodex(cwd, map[string]string{conversation.CodexRolloutID(path): path}, false)
+	return readCodex(cwd, map[string]string{conversation.CodexRolloutID(path): path}, nil)
 }
 
 var errOtherCodex = errors.New("not a top-level Codex terminal chat in this worktree")
@@ -46,7 +48,7 @@ var errOtherCodex = errors.New("not a top-level Codex terminal chat in this work
 // The map gives the observed path for each thread ID, empty for a saved
 // binding. Walk the sessions tree once even if a daemon has many writers.
 // Only read message bodies after finding one eligible transcript.
-func readCodex(cwd string, candidates map[string]string, shared bool) (CodexPage, error) {
+func readCodex(cwd string, candidates map[string]string, selection *CodexSelection) (CodexPage, error) {
 	if len(candidates) == 0 || !filepath.IsAbs(cwd) {
 		return CodexPage{}, errUnverified
 	}
@@ -92,7 +94,7 @@ func readCodex(cwd string, candidates map[string]string, shared bool) (CodexPage
 	}
 
 	var selected *os.File
-	var thread string
+	var matches []CodexChoice
 	for id, name := range names {
 		info, err := root.Stat(name)
 		if err != nil || !info.Mode().IsRegular() {
@@ -102,7 +104,7 @@ func readCodex(cwd string, candidates map[string]string, shared bool) (CodexPage
 		if err != nil {
 			return CodexPage{}, errUnverified
 		}
-		err = verifyCodex(file, id, candidates[id], expected, shared)
+		started, err := verifyCodex(file, id, candidates[id], expected, selection != nil)
 		if err != nil {
 			file.Close()
 			if errors.Is(err, errOtherCodex) {
@@ -110,59 +112,78 @@ func readCodex(cwd string, candidates map[string]string, shared bool) (CodexPage
 			}
 			return CodexPage{}, err
 		}
-		defer file.Close()
+		ts, _ := time.Parse(time.RFC3339Nano, started)
+		matches = append(matches, CodexChoice{Thread: id, StartedAt: ts.UTC()})
 		if selected != nil {
-			return CodexPage{}, errCodexStatus
+			file.Close()
+			if selection == nil || !selection.AllowChoices {
+				return CodexPage{}, errCodexStatus
+			}
+			continue
 		}
-		thread, selected = id, file
+		selected = file
+		defer file.Close()
 	}
 	if selected == nil {
 		return CodexPage{}, errUnverified
+	}
+	if len(matches) > 1 {
+		return codexChoices(home, matches), nil
 	}
 	info, err := selected.Stat()
 	if err != nil {
 		return CodexPage{}, errUnverified
 	}
-	return recentCodex(selected, thread, info.Size())
+	page, err := recentCodex(selected, matches[0].Thread, info.Size())
+	if err != nil {
+		return CodexPage{}, err
+	}
+	if selection != nil && selection.Choice == "" && !codexPaneMatches(page.Items, selection.Screen) {
+		if selection.AllowChoices {
+			return codexChoices(home, matches), nil
+		}
+		return CodexPage{}, errCodexStatus
+	}
+	return page, nil
 }
 
-func verifyCodex(file *os.File, id, livePath string, expected os.FileInfo, shared bool) error {
+func verifyCodex(file *os.File, id, livePath string, expected os.FileInfo, shared bool) (string, error) {
 	if livePath != "" {
 		live, err := os.Stat(livePath)
 		opened, statErr := file.Stat()
 		if err != nil || statErr != nil || !os.SameFile(live, opened) {
-			return errUnverified
+			return "", errUnverified
 		}
 	}
 	// Check metadata on the same descriptor from which messages will be read.
 	var meta struct {
 		Type    string
 		Payload struct {
-			ID, CWD, Originator string
-			Source              json.RawMessage
-			ThreadSource        string `json:"thread_source"`
+			ID, CWD, Originator, Timestamp string
+			Source                         json.RawMessage
+			ThreadSource                   string `json:"thread_source"`
 		}
 	}
 	header, err := bufio.NewReaderSize(file, 256<<10).ReadSlice('\n')
 	if err != nil || json.Unmarshal(header, &meta) != nil || meta.Type != "session_meta" || meta.Payload.ID != id || !filepath.IsAbs(meta.Payload.CWD) {
-		return errUnverified
+		return "", errUnverified
 	}
 	if shared {
 		// The app server records "vscode" even for its terminal clients.
 		// Require the TUI originator and a user thread in either case.
 		source := string(meta.Payload.Source)
 		if (source != `"cli"` && source != `"vscode"`) || meta.Payload.ThreadSource != "user" || meta.Payload.Originator != "codex-tui" {
-			return errOtherCodex
+			return "", errOtherCodex
 		}
 	}
 	actual, err := os.Stat(meta.Payload.CWD)
 	if err != nil || !os.SameFile(expected, actual) {
 		if shared {
-			return errOtherCodex
+			return "", errOtherCodex
 		}
-		return errUnverified
+		return "", errUnverified
 	}
-	return nil
+	return meta.Payload.Timestamp, nil
 }
 
 // Tool output sometimes pushes even the current prompt out of the last

@@ -9,19 +9,32 @@ import (
 	"github.com/erickgnclvs/moomux/internal/conversation"
 )
 
-// Older readers recognize the prefix. New ones can suggest the read-only
-// recovery step when they know the server can use the Session tab.
+// Keep the existing verification error for clients without a picker.
 var errCodexStatus = errors.New("cannot verify the saved Codex thread: show /status in Codex")
 
-// CodexDaemonMessages needs a live top-level CLI writer in this worktree.
-// An ID shown by Codex itself can disambiguate two writers. Without that
-// ID, the pane must corroborate a single writer, never pick between them.
-func CodexDaemonMessages(paths []string, cwd, screen string) (CodexPage, error) {
-	shown := codexStatusID(screen)
+// CodexSelection applies to a single read of a shared Codex server.
+// A choice must name a current writer, including on every subsequent refresh.
+type CodexSelection struct {
+	Screen       string
+	AllowChoices bool
+	Choice       string
+}
+
+// CodexDaemonMessages checks the live user threads on a shared server.
+func CodexDaemonMessages(paths []string, cwd string, selection CodexSelection) (CodexPage, error) {
+	// Keep the existing exact-ID path for older clients. A choice can
+	// never override an ID the pane has already established.
+	shown := codexStatusID(selection.Screen)
+	if selection.Choice != "" && (!selection.AllowChoices || !codexUUID.MatchString(selection.Choice) || (shown != "" && selection.Choice != shown)) {
+		return CodexPage{}, errUnverified
+	}
+	if shown != "" {
+		selection.Choice = shown
+	}
 	candidates := make(map[string]string)
 	for _, path := range paths {
 		id := conversation.CodexRolloutID(path)
-		if shown != "" && id != shown {
+		if selection.Choice != "" && id != selection.Choice {
 			continue
 		}
 		if !filepath.IsAbs(path) || candidates[id] != "" {
@@ -29,14 +42,7 @@ func CodexDaemonMessages(paths []string, cwd, screen string) (CodexPage, error) 
 		}
 		candidates[id] = path
 	}
-	page, err := readCodex(cwd, candidates, true)
-	if err != nil {
-		return CodexPage{}, err
-	}
-	if shown == "" && !codexPaneMatches(page.Items, screen) {
-		return CodexPage{}, errCodexStatus
-	}
-	return page, nil
+	return readCodex(cwd, candidates, &selection)
 }
 
 // Only inspect the open /status modal. A UUID in output, a title, a resume
