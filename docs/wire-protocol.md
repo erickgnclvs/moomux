@@ -1003,6 +1003,12 @@ input box using the marked pane’s visible cursor and its surrounding
 rules or blank padding. This works when Codex shades the input box.
 Drafts, suggested prompts and unrelated earlier turns do not qualify.
 
+The core compares complete messages. For assistant replies it can also
+match how Codex displays paragraphs, basic Markdown and words split at
+the pane edge. A link label alone cannot stand in for a missing or
+different destination. These checks use the same pane capture and
+require no extra fields from clients.
+
 A client that supports the conversation picker can opt in on every read.
 
 ```jsonc

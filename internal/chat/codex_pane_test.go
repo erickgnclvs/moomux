@@ -7,7 +7,7 @@ import (
 
 // These captures end with the cursor on the line above the bottom rule.
 func matchesBoxedInput(items []Item, screen string) bool {
-	return codexPaneMatches(items, screen, strings.Count(screen, "\n")-1)
+	return codexPaneMatches(items, CodexSelection{Screen: screen, CursorY: strings.Count(screen, "\n") - 1})
 }
 
 func TestCodexShadedInput(t *testing.T) {
@@ -36,7 +36,7 @@ func TestCodexShadedInput(t *testing.T) {
 		{"rules inside a message", sent + "──────────\n› A different question\n──────────\n\n" + shaded, 8, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := codexPaneMatches(items, tc.screen, tc.cursorY); got != tc.want {
+			if got := codexPaneMatches(items, CodexSelection{Screen: tc.screen, CursorY: tc.cursorY}); got != tc.want {
 				t.Fatalf("matched %t, want %t", got, tc.want)
 			}
 		})
@@ -93,6 +93,53 @@ func TestCodexPaneMatches(t *testing.T) {
 	}
 	if matchesBoxedInput([]Item{{Role: "assistant", Text: answer, Cut: true}}, reply+composer) {
 		t.Fatal("truncated text identified a chat")
+	}
+}
+
+func TestCodexRenderedAnswer(t *testing.T) {
+	const input = "\n──────────\n› Send a message\n──────────"
+	const answer = "Compare [the two previews](.build/why.htm) before choosing a view."
+	const shown = "Compare the two previews\n  (.build/why.htm) before choosing a view."
+	for _, tc := range []struct {
+		name, saved, visible string
+		want                 bool
+	}{
+		{"unchanged", answer, answer, true},
+		{"local link", answer, shown, true},
+		{"remote link", "See [the open change](https://example.test/review) for the result.", "See the open change\n  (https://example.test/review) for the result.", true},
+		{"wrong link", answer, strings.Replace(shown, "why.htm", "old.htm", 1), false},
+		{"hidden destination", answer, "Compare the two previews before choosing a view.", false},
+		{"inline formatting", "The **Mac** app is on `0.8.8` and the *current* core accepts one reply.", "The Mac app is on 0.8.8 and the current core\n  accepts one reply.", true},
+		{"emphasis", "The next file is _ready_ to send. Read **both files**.", "The next file is ready to send. Read both\n  files.", true},
+		{"literal underscores", "Open the first_file_name in the editor.", "Open the firstfilename in the editor.", false},
+		{"duration in prose", "Read both files before sending.", "Read both files before sending.\n\n  Worked for 2s • then stopped.", false},
+		{"literal code", "The literal sample is `[the file](file.md)` here.", "The literal sample is [the file](file.md) here.", true},
+		{"code is not a link", "The literal sample is `[the file](file.md)` here.", "The literal sample is the file (file.md) here.", false},
+		{"paragraphs", "The check passed.\n\nThe next file still needs a review.", "The check passed.\n\n  The next file still needs a review.\n  └ Tip: Press f3 to search.", true},
+		{"list", "The title is long.\n\n- One item\n- Another **item** ending here.", "The title is long.\n\n  • One item\n  • Another item ending here.", true},
+		{"missing paragraph", answer + "\n\nDo not send yet.", shown, false},
+		{"extra paragraph", answer, shown + "\n\n  Do not send yet.", false},
+		{"extra text after plain reply", "The next file still needs a review.", "The next file still needs a review.\n\n  Read the other file too.", false},
+		{"short after rendering", "**Status** `is` *done*.", "Status is done.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []Item{{Role: "user", Text: "Check"}, {Role: "assistant", Text: tc.saved}}
+			history := "› Check\n\n• " + tc.visible
+			if got := matchesBoxedInput(items, history+input); got != tc.want {
+				t.Errorf("current reply matched %t", got)
+			}
+			items = append(items, Item{Role: "user", Text: "Continue"})
+			screen := history + "\n\n  Worked for <1s • 10:32 AM\n\n› Continue" + input
+			if got := matchesBoxedInput(items, screen); got != tc.want {
+				t.Errorf("reply before short follow-up matched %t", got)
+			}
+		})
+	}
+	if matchesBoxedInput([]Item{{Role: "user", Text: answer}}, "› "+shown+input) {
+		t.Error("rendered formatting changed the user prompt")
+	}
+	if matchesBoxedInput([]Item{{Role: "assistant", Text: answer, Cut: true}}, "• "+shown+input) {
+		t.Error("matched a truncated reply")
 	}
 }
 

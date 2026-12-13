@@ -80,7 +80,7 @@ func (s *Server) readCodex(a Args, reply *codexReply) (chat.CodexPage, error) {
 			}
 			if len(pane.Daemon) > 0 {
 				page, err := chat.CodexDaemonMessages(pane.Daemon, sess.WorktreePath, chat.CodexSelection{
-					Screen: pane.Screen, CursorY: pane.CursorY,
+					Screen: pane.Screen, CursorY: pane.CursorY, Columns: pane.Columns,
 					AllowChoices: a.AllowChoices, Choice: a.Choice,
 				})
 				if err == nil && a.CheckReply && a.Choice == "" {

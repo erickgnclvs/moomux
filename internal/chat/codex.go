@@ -141,7 +141,7 @@ func readCodex(cwd string, candidates map[string]string, selection *CodexSelecti
 	if err != nil {
 		return CodexPage{}, err
 	}
-	if selection != nil && selection.Choice == "" && !codexPaneMatches(page.Items, selection.Screen, selection.CursorY) {
+	if selection != nil && selection.Choice == "" && !codexPaneMatches(page.Items, *selection) {
 		if selection.AllowChoices {
 			return codexChoices(home, matches), nil
 		}

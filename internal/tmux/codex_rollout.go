@@ -24,6 +24,7 @@ type CodexPane struct {
 	Rollout   string
 	Daemon    []string
 	Screen    string
+	Columns   int // Pane width when the screen was captured.
 	CursorY   int // Zero-based row of the visible cursor, or -1 when hidden.
 }
 
@@ -63,21 +64,24 @@ func (c *Client) codexPane(session string, foreground func(string) string, looku
 	}
 	pane := lookup(pid)
 	if len(pane.Daemon) > 0 {
-		// Read the cursor and text from the same marked pane in one tmux
-		// command sequence. A hidden cursor cannot identify an input box.
+		// Read the cursor, width and text together from the marked pane.
+		// A hidden cursor cannot identify an input box.
 		capture, err := c.runAgentPane(session,
-			"display-message", "-p", "-t", agentTarget, "#{?cursor_flag,#{cursor_y},-1}", ";",
+			"display-message", "-p", "-t", agentTarget, "#{?cursor_flag,#{cursor_y},-1} #{pane_width}", ";",
 			"capture-pane", "-p", "-t", agentTarget)
 		if err != nil || panePID() != shell {
 			return CodexPane{}
 		}
-		row, screen, ok := strings.Cut(capture, "\n")
-		y, err := strconv.Atoi(row)
-		if !ok || err != nil {
+		meta, screen, ok := strings.Cut(capture, "\n")
+		row, width, _ := strings.Cut(meta, " ")
+		y, rowErr := strconv.Atoi(row)
+		columns, widthErr := strconv.Atoi(width)
+		if !ok || rowErr != nil || widthErr != nil || columns <= 0 {
 			return CodexPane{}
 		}
 		pane.Screen = screen
 		pane.CursorY = y
+		pane.Columns = columns
 		pane.ClientPID = pid
 	}
 	// A command may have exited or been replaced while we were looking

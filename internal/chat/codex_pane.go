@@ -3,8 +3,11 @@ package chat
 import (
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/erickgnclvs/moomux/internal/conversation"
 )
@@ -17,6 +20,7 @@ var errCodexStatus = errors.New("cannot verify the saved Codex thread: show /sta
 type CodexSelection struct {
 	Screen       string
 	CursorY      int
+	Columns      int
 	AllowChoices bool
 	Choice       string
 }
@@ -132,61 +136,118 @@ func codexHistory(screen string, cursorY int) []string {
 	return lines[:start-1]
 }
 
+// Codex renders assistant Markdown, but the transcript keeps the source.
+// Compare complete alternatives. Never drop a link destination, interpret
+// Markdown inside inline code, or apply formatting to a user's question.
+var codexFormatting = regexp.MustCompile("`[^`\n]+`" +
+	`|\[[^\[\]\n]+\]\([^()\s]+\)` + // link with a visible target
+	`|\*\*[^*\n]+\*\*|\*[^*\s](?:[^*\n]*[^*\s])?\*` + // strong or emphasis
+	`|\b_[^_\s](?:[^_\n]*[^_\s])?_\b` + // emphasis outside identifiers
+	`|(?m)^- `) // unordered list item
+
+func normalizeCodexWhitespace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func addCodexAnswer(answers map[string]bool, text string, columns int) {
+	answers[normalizeCodexWhitespace(text)] = true
+	rendered := codexFormatting.ReplaceAllStringFunc(text, func(span string) string {
+		switch span[0] {
+		case '[':
+			label, target, _ := strings.Cut(span[1:], "](")
+			return label + " (" + target
+		case '-':
+			return "• "
+		case '*':
+			if strings.HasPrefix(span, "**") {
+				return span[2 : len(span)-2]
+			}
+		}
+		return span[1 : len(span)-1]
+	})
+	// A word wider than the message area (two columns for the bullet)
+	// breaks at the pane edge. Predict those breaks in the saved answer
+	// instead of stripping spaces from the captured link or identifier.
+	words := strings.Fields(rendered)
+	for i, word := range words {
+		if width := columns - 2; width > 0 && len(word) > width {
+			words[i] = strings.ReplaceAll(ansi.Hardwrap(word, width, false), "\n", " ")
+		}
+	}
+	answers[strings.Join(words, " ")] = true
+}
+
+// Codex separates paragraphs and the turn duration with blank lines.
+var codexDuration = regexp.MustCompile(`^  Worked for <?\d+[hms](?: \d+[hms])*(?: • \d{1,2}:\d{2}(?: [AP]M)?)?$`)
+
+func codexMessageText(lines []string, reply bool) string {
+	end := 1
+	for end < len(lines) {
+		next := lines[end]
+		if reply && next == "" {
+			end++
+			continue
+		}
+		// Indented paragraphs belong to the reply. Tools, tips and
+		// the turn duration are added by Codex after the message.
+		if !strings.HasPrefix(next, "  ") || strings.HasPrefix(strings.TrimSpace(next), "▸ ") {
+			break
+		}
+		if reply && strings.HasPrefix(next, "  └ Tip: ") {
+			break
+		}
+		if reply && lines[end-1] == "" && codexDuration.MatchString(next) {
+			break
+		}
+		end++
+	}
+	_, body, _ := strings.Cut(strings.Join(lines[:end], " "), " ")
+	return normalizeCodexWhitespace(body)
+}
+
 // Compare a complete visible message in the current turn. A short
 // acknowledgement alone could occur in almost any conversation.
-func codexPaneMatches(items []Item, screen string, cursorY int) bool {
-	lines := codexHistory(screen, cursorY)
+func codexPaneMatches(items []Item, selection CodexSelection) bool {
+	lines := codexHistory(selection.Screen, selection.CursorY)
 	if len(lines) == 0 {
 		return false
 	}
-	normalize := func(text string) string { return strings.Join(strings.Fields(text), " ") }
-	var user, previousAnswer string
+	var user string
+	previousAnswer := map[string]bool{}
 	replies := map[string]bool{}
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		if item.Role == "user" {
 			if !item.Cut {
-				user = normalize(item.Text)
+				user = normalizeCodexWhitespace(item.Text)
 			}
 			if i > 0 && items[i-1].Role == "assistant" && !items[i-1].Cut {
-				previousAnswer = normalize(items[i-1].Text)
+				addCodexAnswer(previousAnswer, items[i-1].Text, selection.Columns)
 			}
 			break
 		}
 		if !item.Cut {
-			replies[normalize(item.Text)] = true
+			addCodexAnswer(replies, item.Text, selection.Columns)
 		}
 	}
 	matchedReply, shortPrompt := false, false
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
-		if !strings.HasPrefix(line, "› ") && !strings.HasPrefix(line, "• ") {
+		isReply := strings.HasPrefix(line, "• ")
+		if !isReply && !strings.HasPrefix(line, "› ") {
 			continue
 		}
-		end := i + 1
-		for end < len(lines) && strings.HasPrefix(lines[end], "  ") {
-			// Codex groups tools under the preceding message and may append
-			// a tip to an answer. Neither is part of the transcript.
-			if strings.HasPrefix(line, "• ") && strings.HasPrefix(lines[end], "  └ Tip: ") {
-				break
-			}
-			if next := strings.TrimSpace(lines[end]); next == "" || strings.HasPrefix(next, "▸ ") {
-				break
-			}
-			end++
-		}
-		_, body, _ := strings.Cut(strings.Join(lines[i:end], " "), " ")
-		msg := normalize(body)
+		msg := codexMessageText(lines[i:], isReply)
 		substantial := utf8.RuneCountInString(msg) >= 24
 		if shortPrompt {
 			// A short "Continue" during a long turn is insufficient alone.
 			// The immediately preceding message must also be a full match.
-			return substantial && strings.HasPrefix(line, "• ") && msg == previousAnswer
+			return substantial && isReply && previousAnswer[msg]
 		}
-		if strings.HasPrefix(line, "› ") {
+		if !isReply {
 			// A sticky prompt at the top can sit directly above part of a
 			// scrolled reply. Require an independent match in that case.
-			if i == 0 && matchedReply && normalize(strings.TrimPrefix(line, "› ")) == user {
+			if i == 0 && matchedReply && normalizeCodexWhitespace(strings.TrimPrefix(line, "› ")) == user {
 				return true
 			}
 			if user == "" || msg != user {
