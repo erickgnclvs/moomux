@@ -24,9 +24,12 @@ const (
 	screenHint   = screenTop + "\x1b[39m❯ \x1b[2mnow try a multi-select question\x1b[0m\n" + screenBottom
 	screenTyped  = screenTop + "\x1b[39m❯ abc\n" + screenBottom
 	screenTwo    = screenTop + "\x1b[39m❯ first line\n  second line\n" + screenBottom
-	screenAsk    = "❯ Use AskUserQuestion\n─────────────────────────────────────\n ☐ Color\n\nPick a color\n\n❯ 1. Red\n     Red\n  2. Green\n     Green\n  3. Type something.\n─────────────────────────────────────\n  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n───────────────── claude-code-transcript-viewer ─\n"
-	screenPerm   = "⏺ Creating an empty test file\n  ⎿  $ touch /tmp/x\n\n─────────────────────────────────────\n Bash command\n Create an empty test file\n\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n touch /tmp/x\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n───────────────── claude-code-transcript-viewer ─\n"
-	screenPlan   = "   1. Create hello.txt\n   2. Verify it\n  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n  ─────────────────────────────────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n\n   ctrl+g to edit in Zed\n───────────────── claude-code-transcript-viewer ─\n"
+	// Shell mode, after a leading "!": the box's marker is "!" and a no-break space.
+	screenShell    = screenTop + "!\u00a0\x1b[2m\x1b[39mTry \"refactor chat-view.js\"\x1b[0m\n" + screenBottom
+	screenShellCmd = screenTop + "!\u00a0\x1b[39mecho hi\n" + screenBottom
+	screenAsk      = "❯ Use AskUserQuestion\n─────────────────────────────────────\n ☐ Color\n\nPick a color\n\n❯ 1. Red\n     Red\n  2. Green\n     Green\n  3. Type something.\n─────────────────────────────────────\n  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n───────────────── claude-code-transcript-viewer ─\n"
+	screenPerm     = "⏺ Creating an empty test file\n  ⎿  $ touch /tmp/x\n\n─────────────────────────────────────\n Bash command\n Create an empty test file\n\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n touch /tmp/x\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n───────────────── claude-code-transcript-viewer ─\n"
+	screenPlan     = "   1. Create hello.txt\n   2. Verify it\n  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n  ─────────────────────────────────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n\n   ctrl+g to edit in Zed\n───────────────── claude-code-transcript-viewer ─\n"
 )
 
 func TestPromptBox(t *testing.T) {
@@ -40,6 +43,9 @@ func TestPromptBox(t *testing.T) {
 		{"a dim suggestion is not typed text", screenHint, "", true},
 		{"typed text", screenTyped, "abc", true},
 		{"typed text over two lines", screenTwo, "first line\nsecond line", true},
+		// The "!" is part of what was typed: an empty shell box is not empty.
+		{"shell mode with no command", screenShell, "!", true},
+		{"shell mode with a command", screenShellCmd, "!echo hi", true},
 		{"a question is open", screenAsk, "", false},
 		{"a permission prompt is open", screenPerm, "", false},
 		{"a plan waits for approval", screenPlan, "", false},
@@ -87,6 +93,38 @@ func TestSendPromptPastesAndSubmits(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("pressed Enter more than once: %q", got)
+	}
+}
+
+// A "!" message switches Claude Code's box to shell mode as it is pasted;
+// the box is still the input box, so the command is submitted.
+func TestSendPromptRunsAShellCommand(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {screenIdle, screenShellCmd, screenIdle}}
+	if err := a.SendPrompt(id, "!echo hi"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range tm.calls {
+		if c[0] == "send-keys" && c[len(c)-1] == "Enter" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("pressed Enter %d times, want 1: %q", n, tm.calls)
+	}
+}
+
+// A box already in shell mode holds a typed "!": pasting would run "!!cmd".
+func TestSendPromptRefusesAShellModeBox(t *testing.T) {
+	a, tm, id := chatApp(t, "")
+	tm.seq = map[string][]string{captureStyled: {screenShell}}
+	err := a.SendPrompt(id, "!echo hi")
+	if err == nil || !strings.Contains(err.Error(), "typed text") {
+		t.Fatalf("err = %v, want it to mention typed text", err)
+	}
+	if enterIndex(tm.calls) >= 0 {
+		t.Fatalf("pressed Enter: %q", tm.calls)
 	}
 }
 
@@ -559,6 +597,20 @@ func TestPendingPromptRefusesUnverifiedOrHiddenText(t *testing.T) {
 		t.Fatal("reported success even though the box never emptied")
 	}
 	if got := inputKeys(tm); !slices.Equal(got, []string{clearInput}) {
+		t.Fatalf("keys = %q", got)
+	}
+}
+
+func TestPendingPromptLeavesShellModeAlone(t *testing.T) {
+	a, tm, id, thread := chatWithInput(t)
+	for _, screen := range []string{screenShell, screenShellCmd} {
+		tm.out[inputScreen] = screen
+		preview, err := a.PendingPrompt(id, thread, "")
+		if err == nil || !strings.Contains(err.Error(), "shell mode") || preview.Token != "" {
+			t.Errorf("preview %q, %v; want a shell mode error", preview.Text, err)
+		}
+	}
+	if got := inputKeys(tm); len(got) != 0 {
 		t.Fatalf("keys = %q", got)
 	}
 }

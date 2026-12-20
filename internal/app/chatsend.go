@@ -39,6 +39,8 @@ const maxAnswer = 1000
 
 // promptLines keeps the exact rendered input, including whitespace and the
 // cursor. A menu or a partial capture without the prompt has no input box.
+// The box starts with "❯", or with "!" in shell mode: a message that starts
+// with "!" switches it there as it is pasted.
 func promptLines(screen string) []string {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	var rules []int
@@ -51,13 +53,17 @@ func promptLines(screen string) []string {
 		return nil
 	}
 	box := lines[rules[len(rules)-2]+1 : rules[len(rules)-1]]
-	if len(box) == 0 || !strings.HasPrefix(strings.TrimSpace(escape.ReplaceAllString(box[0], "")), "❯") {
+	if len(box) == 0 {
+		return nil
+	}
+	if first := strings.TrimSpace(escape.ReplaceAllString(box[0], "")); !strings.HasPrefix(first, "❯") && !strings.HasPrefix(first, "!") {
 		return nil
 	}
 	return box
 }
 
-// promptBox ignores the dim suggestion an empty input can show.
+// promptBox ignores the dim suggestion an empty input can show. In shell
+// mode the "!" counts as typed: an empty shell box still holds it.
 func promptBox(screen string) (typed string, ok bool) {
 	box := promptLines(screen)
 	if box == nil {
@@ -67,7 +73,11 @@ func promptBox(screen string) (typed string, ok bool) {
 	for i, l := range box {
 		l = strings.TrimSpace(escape.ReplaceAllString(dimText.ReplaceAllString(l, ""), ""))
 		if i == 0 {
-			l = strings.TrimSpace(strings.TrimPrefix(l, "❯"))
+			if command, shell := strings.CutPrefix(l, "!"); shell {
+				l = "!" + strings.TrimSpace(command)
+			} else {
+				l = strings.TrimSpace(strings.TrimPrefix(l, "❯"))
+			}
 		}
 		if l != "" {
 			text = append(text, l)

@@ -1513,6 +1513,14 @@ waits until the box shows the text; if a menu opens first, the send stops
 with an error and leaves the text in the box, since the menu would take
 Enter as a pick.
 
+A prompt that starts with `!` runs as a shell command, as typing it in the
+terminal does: Claude Code switches the box to shell mode as the text is
+pasted, and the box's marker turns from `❯` to `!`. The transcript then
+records the command and its output as `bash-input` and `bash-stdout` notes.
+A box already in shell mode counts as typed text, so `SendPrompt` refuses it
+rather than send `!!cmd`, and `PendingPrompt` refuses to set it aside: Ctrl+C
+empties a shell box but leaves it in shell mode.
+
 If the Enter command fails or the core loses the pane after pressing
 Enter, the core sends no more keys and returns `{"unconfirmed":true}`
 in `result`. Keep the message pending until the transcript confirms

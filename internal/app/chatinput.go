@@ -77,8 +77,14 @@ func (a *App) readPendingPrompt(id, transcript string) (string, chat.PromptPrevi
 	if len(lines) == 0 || working(screen) {
 		return "", chat.PromptPreview{}, errors.New("waiting for an idle Claude prompt")
 	}
-	if typed, _ := promptBox(screen); typed == "" {
+	typed, _ := promptBox(screen)
+	if typed == "" {
 		return pane, chat.PromptPreview{}, nil
+	}
+	// Ctrl+C empties a shell-mode box but leaves it in shell mode, holding
+	// its "!": it cannot be set aside from here.
+	if strings.HasPrefix(typed, "!") {
+		return "", chat.PromptPreview{}, errors.New("the terminal's prompt is in shell mode; send or clear it there")
 	}
 	raw := strings.Join(lines, "\n")
 	if dimText.MatchString(raw) || hiddenInput.MatchString(escape.ReplaceAllString(raw, "")) {
