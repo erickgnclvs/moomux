@@ -10,8 +10,8 @@ require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
-	github.com/charmbracelet/x/ansi v0.12.0
-	github.com/coder/websocket v1.8.16
+	github.com/charmbracelet/x/ansi v0.12.1
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/mattn/go-isatty v0.0.24
