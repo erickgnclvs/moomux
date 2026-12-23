@@ -347,6 +347,12 @@ moomux shows Claude and Codex quota in the TUI header or footer. Codex quota req
 
 `MOOMUX_USAGE_FILE` overrides the file read (default `~/Library/Application Support/AgentUsage/usage.json`). The quota is marked stale after 15 minutes without a write.
 
+When the host has an `agent-usage` release that bundles the `usage-limits`
+skill, moomux makes it available to Claude Code, Codex and OpenCode when
+starting or reopening a session. Ask the agent about Claude or Codex quota
+and reset times, or ask it to pause work at an agreed threshold. Existing
+skill files are kept.
+
 With an agent-usage release containing [PR 13](https://github.com/afitzgerald/agent-usage/pull/13), the TUI also shows banked reset counts alongside current quota when space allows. The ready count appears when the provider reports how many can be redeemed.
 
 ## Spawning a session from the CLI
