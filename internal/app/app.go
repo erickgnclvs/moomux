@@ -486,10 +486,9 @@ func (a *App) confirmLaunchCommandSubmitted(tmuxName, cmd string) {
 // agentInstallers are the per-agent writers that wire moomux's integrations
 // into the user's global agent config: the "needs input" hooks, and the
 // /kill, /tag, /spawn, and /reseed custom commands (so any session can park,
-// tag, or spawn a delegated session without leaving the agent). Each maps an
-// agent name to its installer; an agent with
-// no entry (opencode, everywhere) doesn't support that integration yet — add a
-// sibling package and a map entry to bring one in. changed reports whether the
+// tag, or spawn a delegated session without leaving the agent), and the
+// usage-limits skill. Each maps an agent name to its installer; an agent with
+// no entry doesn't support that integration. changed reports whether the
 // call actually wrote something new (see codexHooksHint).
 //
 // All of them are global rather than per-worktree/per-project: each agent's
@@ -528,6 +527,11 @@ var agentInstallers = []struct {
 		"claude":      claudehook.EnsureReseedCommand,
 		"codex":       codexhook.EnsureReseedCommand,
 		"antigravity": antigravity.EnsureReseedCommand,
+	}},
+	{"usage-limits skill", false, map[string]func(string) (bool, error){
+		"claude":   usage.SkillInstaller("claude"),
+		"codex":    usage.SkillInstaller("codex"),
+		"opencode": usage.SkillInstaller("opencode"),
 	}},
 }
 
