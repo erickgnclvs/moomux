@@ -412,6 +412,29 @@ func TestTitleNameShowsTicketNumber(t *testing.T) {
 	}
 }
 
+func TestNameWithoutTicket(t *testing.T) {
+	link := "https://linear.app/acme/issue/ENG-9025"
+	cases := []struct{ name, ticket, prompt, want string }{
+		{"eng-9025-curry-up", link, "", "curry-up"},
+		{"ENG-9025 curry up", link + "/curry-up", "", "curry-up"},
+		{"9025-curry-up", link, "", "curry-up"},
+		{"eng-9025-curry-up", "", "Pick up " + link + " please", "curry-up"},
+		// Another ticket, a longer number, no Linear link, or nothing left.
+		{"eng-9026-curry-up", link, "", "eng-9026-curry-up"},
+		{"eng-90251-curry-up", link, "", "eng-90251-curry-up"},
+		{"fix-9025-curry-up", link, "", "fix-9025-curry-up"},
+		{"eng-9025-curry-up", "", "", "eng-9025-curry-up"},
+		{"eng-9025-curry-up", "T-1", link, "eng-9025-curry-up"},
+		{"eng-9025", link, "", "eng-9025"},
+		{"", link, "", ""},
+	}
+	for _, c := range cases {
+		if got := NameWithoutTicket(c.name, c.ticket, c.prompt); got != c.want {
+			t.Errorf("NameWithoutTicket(%q, %q, %q) = %q, want %q", c.name, c.ticket, c.prompt, got, c.want)
+		}
+	}
+}
+
 func TestUniqueNameFromBranch(t *testing.T) {
 	a, _, _ := newTestApp(t, gitProject("/repo"))
 	if got := a.uniqueNameFromBranch("demo", "feature/login"); got != "login" {

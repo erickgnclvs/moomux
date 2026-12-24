@@ -711,6 +711,31 @@ func TestParseSpawnMapsFormFields(t *testing.T) {
 	}
 }
 
+// An agent tends to put the ticket in -name; the badge and tab title already
+// show it. Peers address each other by the exact name, so those are kept.
+func TestParseSpawnDropsTicketFromName(t *testing.T) {
+	link := "https://linear.app/acme/issue/ENG-9025"
+	base := []string{"-project", "p", "-name", "eng-9025-curry-up"}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-ticket", link}, "curry-up"},
+		{[]string{"-prompt", "Pick up " + link}, "curry-up"},
+		{[]string{"-ticket", link, "-peers", "eng-9025-api", "-contract", "plan.md"}, "eng-9025-curry-up"},
+		{nil, "eng-9025-curry-up"},
+	}
+	for _, c := range cases {
+		sa, err := parseSpawn(append(slices.Clone(base), c.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sa.req.Name != c.want {
+			t.Errorf("parseSpawn(%q) name = %q, want %q", c.args, sa.req.Name, c.want)
+		}
+	}
+}
+
 func TestParkNoticeIsNotPastTense(t *testing.T) {
 	if got := parkNotice("x"); strings.HasPrefix(got, "parked") {
 		t.Errorf("parkNotice = %q: the worker has not finished", got)

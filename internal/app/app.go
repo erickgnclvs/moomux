@@ -891,6 +891,30 @@ func deriveNameFromPrompt(prompt string) string {
 	return strings.Join(words, "-")
 }
 
+// NameWithoutTicket drops a leading Linear key or number from a requested
+// session name when it is the ticket's own: "eng-9025-curry-up" becomes
+// "curry-up". The ticket already shows in the tab title (titleName) and in
+// the apps' badge. ticket falls back to a link in prompt, as it does in
+// CreateSessionReport. A name with nothing else in it is returned unchanged.
+func NameWithoutTicket(name, ticket, prompt string) string {
+	if ticket == "" {
+		ticket = prompt
+	}
+	m := linearIssueURL.FindStringSubmatch(ticket)
+	if m == nil {
+		return name
+	}
+	clean := sanitizeName(name)
+	for _, id := range m[1:3] {
+		if n := len(id) + 1; len(clean) > n && strings.EqualFold(clean[:n], id+"-") {
+			if rest := strings.Trim(clean[n:], "-_."); rest != "" {
+				return rest
+			}
+		}
+	}
+	return name
+}
+
 // uniqueNameFromBranch derives a session name from branch and, if it already
 // collides with an existing session in project, appends -2, -3, ... until free.
 func (a *App) uniqueNameFromBranch(project, branch string) string {

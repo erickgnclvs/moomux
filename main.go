@@ -579,7 +579,7 @@ type spawnArgs struct {
 func parseSpawn(args []string) (spawnArgs, error) {
 	fs := flag.NewFlagSet("spawn", flag.ExitOnError)
 	project := fs.String("project", "", "project name (required; run -list to see configured projects)")
-	name := fs.String("name", "", "session name (derived from -branch, else -prompt, else random, if omitted)")
+	name := fs.String("name", "", "session name (derived from -branch, else -prompt, else random, if omitted); a leading Linear key is dropped when it is the session's ticket, unless -peers is given")
 	agent := fs.String("agent", "", "agent override (claude, codex, opencode, antigravity; \"agy\" is accepted as an alias)")
 	openCodeAgent := fs.String("opencode-agent", "", "OpenCode primary agent ID for the new session")
 	model := fs.String("model", "", "model override (e.g. sonnet; for OpenCode use provider/model or, on v2, provider/model#variant)")
@@ -602,6 +602,10 @@ func parseSpawn(args []string) (spawnArgs, error) {
 	}
 	if fs.NArg() > 0 {
 		return spawnArgs{}, fmt.Errorf("spawn: unexpected argument %q (flags only; put multi-word values in quotes)", fs.Arg(0))
+	}
+	// Peers address each other by the names the coordinator chose.
+	if *peers == "" {
+		*name = app.NameWithoutTicket(*name, *ticket, *prompt)
 	}
 	return spawnArgs{
 		list: *list, peers: *peers, contract: *contract,

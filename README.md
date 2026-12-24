@@ -368,6 +368,8 @@ moomux spawn -project <project> [-name <name>] [-agent claude|codex|opencode|ant
 moomux spawn -list    # print the configured project names
 ```
 
+A `-name` that starts with the session's own Linear ticket loses that prefix: `eng-42-login-page` with a link to `ENG-42` creates `login-page`, because the tab title and the apps' badge already show the number. With `-peers` the name is kept as given.
+
 `-dangerous` starts the agent with its permission-skipping flag (`--dangerously-skip-permissions` for Claude and Antigravity, `--yolo` for Codex). Use it only in a repository you trust.
 
 `-base` cuts the new branch from that branch instead of the project's base branch. `-pr` attaches a pull request URL. `spawn` never opens a terminal; the session runs in tmux.
