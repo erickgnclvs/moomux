@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -135,6 +136,64 @@ func TestCurrentSession(t *testing.T) {
 				t.Fatalf("got session %q, error %v; want %q", s.ID, err, tc.want)
 			}
 		})
+	}
+}
+
+// TestParseMoveArgs: an empty -folder means the top level, so a missing one
+// (or one after the names, which flag doesn't parse) has to be an error.
+func TestParseMoveArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantFolder string
+		wantNames  []string
+		wantErr    string
+	}{
+		{"help", []string{"-h"}, "", nil, flag.ErrHelp.Error()},
+		{"nothing", nil, "", nil, "-folder is required"},
+		{"no folder", []string{"a"}, "", nil, "-folder is required"},
+		{"folder after a name", []string{"a", "-folder", "x"}, "", nil, "-folder is required"},
+		{"current session", []string{"-folder", "x"}, "x", nil, ""},
+		{"top level", []string{"-folder", "", "a"}, "", []string{"a"}, ""},
+		{"several", []string{"-folder", "x", "a", "demo:b"}, "x", []string{"a", "demo:b"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			folder, names, err := parseMoveArgs(tc.args, io.Discard)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got err %v; want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || folder != tc.wantFolder || !slices.Equal(names, tc.wantNames) {
+				t.Fatalf("got %q %q err %v; want %q %q", folder, names, err, tc.wantFolder, tc.wantNames)
+			}
+		})
+	}
+}
+
+// TestMoveTargets: one bad name resolves to no targets at all, and no names
+// means the caller's own session.
+func TestMoveTargets(t *testing.T) {
+	a, root := twoSessions(t)
+	t.Setenv("TMUX_PANE", "%1")
+	t.Chdir(root)
+	for _, tc := range []struct {
+		names, want []string
+		wantErr     string
+	}{
+		{nil, []string{"demo:a"}, ""},
+		{[]string{"b", "demo:a"}, []string{"demo:b", "demo:a"}, ""},
+		{[]string{"b", "zzz"}, nil, `no moomux session named "zzz"`},
+	} {
+		targets, err := moveTargets(a, tc.names)
+		var ids []string
+		for _, s := range targets {
+			ids = append(ids, s.ID)
+		}
+		if !slices.Equal(ids, tc.want) || (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%q: got %q, err %v; want %q, %q", tc.names, ids, err, tc.want, tc.wantErr)
+		}
 	}
 }
 
