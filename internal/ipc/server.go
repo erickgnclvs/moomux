@@ -326,7 +326,7 @@ func (s *Server) handle(c net.Conn) {
 	if req.Method == "Conversation" {
 		// dec.Buffered() first, as for Watch: the decoder may already hold
 		// bytes past the request, and EOF on this reader is the hang-up.
-		s.conversation(c, io.MultiReader(dec.Buffered(), r), req.Args.ID)
+		s.conversation(c, io.MultiReader(dec.Buffered(), r), req.Args)
 		return
 	}
 	// Pair opens the core to the tailnet, so it is a decision made at this

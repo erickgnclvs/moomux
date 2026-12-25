@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/erickgnclvs/moomux/internal/chat"
+	"github.com/erickgnclvs/moomux/internal/claudehook"
 	"github.com/erickgnclvs/moomux/internal/codexserver"
 	"github.com/erickgnclvs/moomux/internal/conversation"
 	"github.com/erickgnclvs/moomux/internal/session"
@@ -118,18 +123,61 @@ func (s *Server) readCodex(a Args, target *codexPageTarget, reader chat.CodexRea
 	return chat.CodexPage{}, errors.New("unknown session")
 }
 
+// claudeLive starts recording the replies of the Claude that has the
+// transcript at path open. Nil means no drafts, never an error: the chat
+// works without them.
+func claudeLive(path string) *chat.Live {
+	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	find := func() (conversation.ClaudeRecord, bool) {
+		running := conversation.ClaudeRunning()
+		// A crashed Claude's record can outlive it beside its successor's.
+		i := slices.IndexFunc(running, func(r conversation.ClaudeRecord) bool { return r.SessionID == id && r.InTurn() })
+		if i < 0 {
+			i = slices.IndexFunc(running, func(r conversation.ClaudeRecord) bool { return r.SessionID == id })
+		}
+		if i < 0 {
+			return conversation.ClaudeRecord{}, false
+		}
+		return running[i], true
+	}
+	if r, ok := find(); !ok || !claudehook.SupportsDisplay(r.Version) {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	settings, err := conversation.ClaudeSettings()
+	if err == nil {
+		err = claudehook.EnsureDisplayHook(settings)
+	}
+	if err != nil {
+		slog.Warn("chat: live text hook not installed", "err", err)
+		return nil
+	}
+	spool, release, err := claudehook.OpenSpool(home, id)
+	if err != nil {
+		slog.Warn("chat: live text unavailable", "err", err)
+		return nil
+	}
+	return &chat.Live{Spool: spool, Close: release, Writing: func() bool {
+		r, ok := find()
+		return ok && r.InTurn()
+	}}
+}
+
 // conversation streams session id's Claude transcript as chat.Frame lines
 // until the client hangs up: an ok line just before the first frame, or one
 // error line and the connection closes. The client writes nothing after its
 // request, so r reaching EOF or an error is the hang-up. See
 // docs/wire-protocol.md, "Conversation".
-func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
+func (s *Server) conversation(c net.Conn, r io.Reader, a Args) {
 	enc := json.NewEncoder(c)
 	// Transcripts are full of code and HTML: escaping <, > and & would
 	// send each as six bytes.
 	enc.SetEscapeHTML(false)
 	fail := func(msg string) { _ = enc.Encode(response{Err: msg}) }
-	resolve, err := s.transcriptResolver(id)
+	resolve, err := s.transcriptResolver(a.ID)
 	if err != nil {
 		fail(err.Error())
 		return
@@ -140,8 +188,12 @@ func (s *Server) conversation(c net.Conn, r io.Reader, id string) {
 		defer cancel()
 		_, _ = io.Copy(io.Discard, r)
 	}()
+	var live func(string) *chat.Live
+	if a.Draft {
+		live = claudeLive
+	}
 	opened := false
-	err = chat.Follow(ctx, resolve, func(f chat.Frame) error {
+	err = chat.Follow(ctx, resolve, live, func(f chat.Frame) error {
 		// A client that stops reading must not hold this goroutine
 		// and its descriptor forever, as in stream.
 		_ = c.SetWriteDeadline(time.Now().Add(s.timeout()))

@@ -47,7 +47,7 @@ func follow(t *testing.T, resolve func() (string, error)) <-chan Frame {
 	frames := make(chan Frame, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- Follow(ctx, resolve, func(f Frame) error { frames <- f; return nil })
+		done <- Follow(ctx, resolve, nil, func(f Frame) error { frames <- f; return nil })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -99,7 +99,7 @@ func TestFollowTranscriptKey(t *testing.T) {
 	first := func(path string) string {
 		var key string
 		stop := errors.New("got reset")
-		err := Follow(t.Context(), fixed(path), func(frame Frame) error {
+		err := Follow(t.Context(), fixed(path), nil, func(frame Frame) error {
 			raw, err := json.Marshal(frame)
 			if err != nil {
 				return err
@@ -302,7 +302,7 @@ func TestFollowShrinkResets(t *testing.T) {
 
 func TestFollowResolveError(t *testing.T) {
 	want := errors.New("no claude conversation found for this session")
-	err := Follow(context.Background(), func() (string, error) { return "", want },
+	err := Follow(context.Background(), func() (string, error) { return "", want }, nil,
 		func(Frame) error { t.Fatal("emit called"); return nil })
 	if err != want {
 		t.Fatalf("Follow = %v, want %v", err, want)
@@ -313,7 +313,7 @@ func TestFollowReturnsEmitError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.jsonl")
 	appendFile(t, path, say(t, "a", "one"))
 	want := errors.New("peer gone")
-	if err := Follow(context.Background(), fixed(path), func(Frame) error { return want }); err != want {
+	if err := Follow(context.Background(), fixed(path), nil, func(Frame) error { return want }); err != want {
 		t.Fatalf("Follow = %v, want %v", err, want)
 	}
 }
@@ -336,7 +336,7 @@ func TestFollowEndsWhenClaudeIsReplaced(t *testing.T) {
 	frames := make(chan Frame, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- Follow(context.Background(), resolve, func(f Frame) error { frames <- f; return nil })
+		done <- Follow(context.Background(), resolve, nil, func(f Frame) error { frames <- f; return nil })
 	}()
 	if f := next(t, frames); ids(f) != "u1:0" {
 		t.Fatalf("first frame = %+v, want u1", f)
