@@ -889,7 +889,7 @@ func (s *Server) dispatch(method string, a Args) (any, error) {
 	case "AnswerChatQuestion":
 		return s.chatQuestion(a, true)
 	case "ConversationHistory":
-		return s.conversationHistory(a.ID, a.Before)
+		return s.conversationHistory(a)
 	case "PendingPrompt":
 		if s.PendingPrompt == nil {
 			return Result{}, errors.New("server cannot check a pending prompt")

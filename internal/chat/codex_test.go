@@ -97,7 +97,7 @@ func TestRecentCodexLongTurn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page, err := recentCodex(f, "example", int64(size))
+		page, err := recentCodex(f, "example", int64(size), false)
 		if err != nil || len(page.items) == 0 {
 			t.Fatalf("no answer for %d: %v", n, err)
 		}
@@ -173,7 +173,7 @@ func TestRecentCodexWindowBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			window, err := recentCodex(file, "example", int64(size))
+			window, err := recentCodex(file, "example", int64(size), false)
 			if err != nil || len(window.items) != tc.items || window.items[0].Text != "question" || window.more {
 				t.Fatalf("got %d items, more=%v, err=%v", len(window.items), window.more, err)
 			}

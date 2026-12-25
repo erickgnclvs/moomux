@@ -82,6 +82,15 @@ func codexTurnStatus(target codexserver.Target, requiredWait string, checks code
 }
 
 func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
+	page, err := s.checkedCodexPage(a)
+	page.AddWork() // last: tokens name the newest message, not a step
+	if err == nil && a.Work {
+		page.Revise(a.Revision)
+	}
+	return page, err
+}
+
+func (s *Server) checkedCodexPage(a Args) (chat.CodexPage, error) {
 	var observed codexPageTarget
 	var status codexserver.ThreadStatus
 	var turn string
@@ -97,7 +106,7 @@ func (s *Server) codexMessages(a Args) (chat.CodexPage, error) {
 		status, turn, verified = codexTurnStatus(target, requiredWait, checks)
 		return verified
 	}
-	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID}, verify)
+	page, err := s.readCodex(a, &observed, chat.CodexRead{SessionID: a.ID, Work: a.Work}, verify)
 	if err != nil || observed.replyToken == "" {
 		return page, err
 	}

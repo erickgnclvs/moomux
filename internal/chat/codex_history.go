@@ -26,7 +26,10 @@ const (
 // Internal reads that verify an action leave SessionID empty.
 type CodexRead struct {
 	SessionID string
-	cursor    *codexCursor
+	// Work also collects tool calls, results and reasoning summaries. They
+	// stay apart from the messages until CodexPage.AddWork.
+	Work   bool
+	cursor *codexCursor
 }
 
 func (read CodexRead) Choice() string {
@@ -94,7 +97,7 @@ func (read CodexRead) page(file *os.File, info os.FileInfo, thread, source, choi
 			return CodexPage{}, errHistoryChanged
 		}
 		var err error
-		window, err = earlierCodex(file, thread, cursor.Start)
+		window, err = earlierCodex(file, thread, cursor.Start, read.Work)
 		if err != nil {
 			return CodexPage{}, err
 		}
@@ -103,6 +106,12 @@ func (read CodexRead) page(file *os.File, info os.FileInfo, thread, source, choi
 		}
 	}
 	page := CodexPage{Thread: thread, More: window.more, Items: window.items}
+	// Steps before the oldest message belong to the page that ends there.
+	for _, s := range window.steps {
+		if len(window.items) > 0 && s.position > window.first {
+			page.steps = append(page.steps, s)
+		}
+	}
 	if read.cursor == nil {
 		// A rolling snapshot can overlap the previous one even after the
 		// file or core changed and its earlier cursors no longer apply.
@@ -137,20 +146,23 @@ type codexWindow struct {
 	extra     bool
 	more      bool
 	haveUser  bool
+	work      bool
+	steps     []codexStep // newest first
+	workSize  int
 }
 
 // Recent reads extend their window once if tool output buried the current
 // question. History uses the same byte cap until it has a full page.
-func recentCodex(file *os.File, thread string, end int64) (codexWindow, error) {
-	return readCodexWindow(file, thread, end, true)
+func recentCodex(file *os.File, thread string, end int64, work bool) (codexWindow, error) {
+	return readCodexWindow(file, thread, end, true, work)
 }
 
-func earlierCodex(file *os.File, thread string, end int64) (codexWindow, error) {
-	return readCodexWindow(file, thread, end, false)
+func earlierCodex(file *os.File, thread string, end int64, work bool) (codexWindow, error) {
+	return readCodexWindow(file, thread, end, false, work)
 }
 
-func readCodexWindow(file *os.File, thread string, end int64, recent bool) (codexWindow, error) {
-	window := codexWindow{items: []Item{}, unreadEnd: end}
+func readCodexWindow(file *os.File, thread string, end int64, recent, work bool) (codexWindow, error) {
+	window := codexWindow{items: []Item{}, unreadEnd: end, work: work}
 	for _, size := range []int64{codexRecentBytes, codexHistoryBytes} {
 		start := max(0, end-size)
 		if err := window.scan(file, thread, start, codexPageSize); err != nil {
@@ -181,19 +193,27 @@ func (window *codexWindow) scan(file *os.File, thread string, start int64, keep 
 		}
 		line := data[j+1 : i+1]
 		i = j
-		role, message := codexMessage(line, thread)
+		position := start + int64(j) + 1
+		role, message, ts := codexMessage(line, thread)
 		if message == "" {
+			// One step past the cap is enough for addWork to report the cut.
+			if window.work && window.workSize <= maxWork {
+				if items := codexWork(line, thread, position); items != nil {
+					step := codexStep{position, items}
+					window.workSize += step.size()
+					window.steps = append(window.steps, step)
+				}
+			}
 			continue
 		}
 		if len(window.items) == keep {
 			window.extra, window.more = true, true
 			break
 		}
-		position := start + int64(j) + 1
 		window.first, window.boundary = position, line
 		window.haveUser = window.haveUser || role == "user"
 		text, cut := capText(message)
-		window.items = append(window.items, Item{ID: strconv.FormatInt(position, 10), Kind: "text", Role: role, Text: text, Cut: cut})
+		window.items = append(window.items, Item{ID: strconv.FormatInt(position, 10), TS: ts, Kind: "text", Role: role, Text: text, Cut: cut})
 	}
 	return nil
 }

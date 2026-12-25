@@ -50,18 +50,21 @@ func (s *Server) transcriptResolver(id string) (func() (string, error), error) {
 	}, nil
 }
 
-func (s *Server) conversationHistory(id, before string) (chat.Frame, error) {
+func (s *Server) conversationHistory(a Args) (chat.Frame, error) {
+	id, before := a.ID, a.Before
 	reader, codex, err := chat.ParseCodexHistory(id, before)
 	if err != nil {
 		return chat.Frame{}, err
 	}
 	if codex {
 		choice := reader.Choice()
+		reader.Work = a.Work
 		page, err := s.readCodex(Args{ID: id, AllowChoices: choice != "", Choice: choice}, nil, reader, nil)
 		if err != nil {
 			return chat.Frame{}, err
 		}
-		return chat.Frame{Items: page.Items, More: page.More, Before: page.Before}, nil
+		page.AddWork()
+		return chat.Frame{Items: page.Items, More: page.More, Before: page.Before, WorkCut: page.WorkCut}, nil
 	}
 	resolve, err := s.transcriptResolver(id)
 	if err != nil {

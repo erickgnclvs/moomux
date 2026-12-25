@@ -246,13 +246,19 @@ func patches(raw json.RawMessage) (ps []Patch, more int, cut bool) {
 	if len(r.StructuredPatch) > 0 {
 		files = append(files, diffFile{r.FilePath, r.StructuredPatch})
 	}
+	ps, cut = capPatches(files, maxText)
+	return ps, r.BashEditDiff.MoreFiles, cut
+}
+
+// capPatches keeps files' diff lines up to limit bytes together.
+func capPatches(files []diffFile, limit int) (ps []Patch, cut bool) {
 	size := 0
 	for _, f := range files {
 		p := Patch{File: f.FilePath}
 		for _, h := range f.Hunks {
 			out := Hunk{OldStart: h.OldStart, NewStart: h.NewStart}
 			for _, l := range h.Lines {
-				if size += len(l); size > maxText {
+				if size += len(l); size > limit {
 					cut = true
 					break
 				}
@@ -272,17 +278,19 @@ func patches(raw json.RawMessage) (ps []Patch, more int, cut bool) {
 			break
 		}
 	}
-	return ps, r.BashEditDiff.MoreFiles, cut
+	return ps, cut
 }
 
 var leadingTag = regexp.MustCompile(`^<([A-Za-z][\w-]*)>`)
 
 // capText cuts s to at most maxText bytes, on a rune boundary.
-func capText(s string) (string, bool) {
-	if len(s) <= maxText {
+func capText(s string) (string, bool) { return capAt(s, maxText) }
+
+func capAt(s string, limit int) (string, bool) {
+	if len(s) <= limit {
 		return s, false
 	}
-	cut := maxText
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

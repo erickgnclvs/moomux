@@ -48,6 +48,8 @@ type Frame struct {
 	// Draft is absent when unchanged, null when there is none now, else the
 	// whole text so far. Only a stream that asked for drafts has it.
 	Draft **Draft `json:"draft,omitempty"`
+	// WorkCut is CodexPage's, on an earlier Codex page.
+	WorkCut bool `json:"work_cut,omitempty"`
 }
 
 // TranscriptID is the opaque identity of one Conversation stream. A fork can
