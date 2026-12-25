@@ -31,6 +31,13 @@ type CodexPage struct {
 	Items      []Item                `json:"items"`
 	Choices    []CodexChoice         `json:"choices,omitempty"`
 	Actions    map[string]TurnAction `json:"actions,omitempty"`
+	// WorkCut says older steps between these messages were left out.
+	WorkCut bool `json:"work_cut,omitempty"`
+	// Revision names this page's items, on a read with Work. Unchanged says
+	// the client already holds them, so Items is empty.
+	Revision  string `json:"revision,omitempty"`
+	Unchanged bool   `json:"unchanged,omitempty"`
+	steps     []codexStep
 }
 
 // TurnAction permits an operation on the active turn verified by the core.
@@ -153,7 +160,7 @@ func (read CodexRead) messages(cwd string, candidates map[string]string, selecti
 	matchPane := selection != nil && selection.Choice == ""
 	var window codexWindow
 	if read.cursor == nil || matchPane {
-		window, err = recentCodex(selected, thread, info.Size())
+		window, err = recentCodex(selected, thread, info.Size(), read.Work)
 		if err != nil {
 			return CodexPage{}, err
 		}
@@ -209,14 +216,15 @@ func verifyCodex(file *os.File, id, livePath string, expected os.FileInfo, share
 // Codex writes user_message and agent_message in legacy history, and
 // item_completed in paginated history. Only the latter carries a thread ID.
 // Neither needs the parallel response_item stream used for model input.
-func codexMessage(line []byte, thread string) (role, text string) {
+func codexMessage(line []byte, thread string) (role, text, ts string) {
 	// Avoid decoding megabytes of tool output and model input on refresh.
 	if !bytes.Contains(line, []byte(`"event_msg"`)) {
-		return "", ""
+		return "", "", ""
 	}
 	var entry struct {
-		Type    string
-		Payload struct {
+		Type      string
+		Timestamp string
+		Payload   struct {
 			Type, Message string
 			ThreadID      string `json:"thread_id"`
 			Item          struct {
@@ -230,23 +238,23 @@ func codexMessage(line []byte, thread string) (role, text string) {
 		}
 	}
 	if json.Unmarshal(line, &entry) != nil || entry.Type != "event_msg" {
-		return "", ""
+		return "", "", ""
 	}
 	event := entry.Payload
 	if event.ThreadID != "" && event.ThreadID != thread {
-		return "", ""
+		return "", "", ""
 	}
 	switch event.Type {
 	case "user_message":
-		return "user", event.Message
+		return "user", event.Message, entry.Timestamp
 	case "agent_message":
-		return "assistant", event.Message
+		return "assistant", event.Message, entry.Timestamp
 	case "item_completed":
 		if event.ThreadID == "" {
-			return "", ""
+			return "", "", ""
 		}
 	default:
-		return "", ""
+		return "", "", ""
 	}
 
 	item := event.Item
@@ -256,14 +264,14 @@ func codexMessage(line []byte, thread string) (role, text string) {
 		role, contentType = "user", "text"
 	case "AgentMessage":
 		if item.Phase != "" && item.Phase != "commentary" && item.Phase != "final_answer" {
-			return "", ""
+			return "", "", ""
 		}
 		if m := item.Moderation; m.Moderated || (m.Display != nil && m.Display.Mode != "show") {
-			return "", ""
+			return "", "", ""
 		}
 		role, contentType = "assistant", "Text"
 	default:
-		return "", ""
+		return "", "", ""
 	}
 	var message strings.Builder
 	for _, part := range item.Content {
@@ -271,5 +279,5 @@ func codexMessage(line []byte, thread string) (role, text string) {
 			message.WriteString(part.Text)
 		}
 	}
-	return role, message.String()
+	return role, message.String(), entry.Timestamp
 }

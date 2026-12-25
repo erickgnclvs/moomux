@@ -93,8 +93,13 @@ type Args struct {
 	Prompt  string `json:"prompt,omitempty"`
 	// CodexMessages can offer active conversations in this worktree. Choice
 	// selects one for a read, never for a send, attach or resume.
-	AllowChoices bool     `json:"allow_choices,omitempty"`
-	CheckReply   bool     `json:"check_reply,omitempty"`
+	AllowChoices bool `json:"allow_choices,omitempty"`
+	CheckReply   bool `json:"check_reply,omitempty"`
+	// Work adds what Codex did between messages. Opt in: it makes every
+	// poll of a page larger.
+	Work bool `json:"work,omitempty"`
+	// Revision is the CodexPage.Revision a client with Work already holds.
+	Revision     string   `json:"revision,omitempty"`
 	CheckActions []string `json:"check_actions,omitempty"`
 	Choice       string   `json:"choice,omitempty"`
 	// Reply and turn actions name the exact thread returned by CodexMessages.

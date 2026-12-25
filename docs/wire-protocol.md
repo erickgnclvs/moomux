@@ -1021,7 +1021,7 @@ request. Reading Chat must never start or resume an agent.
 
 ```jsonc
 {"method":"CodexMessages","args":{"id":"moomux:a"}}
-{"result":{"thread":"…","more":false,"items":[{"id":"512","role":"assistant","kind":"text","ts":"","text":"Done."}]}}
+{"result":{"thread":"…","more":false,"items":[{"id":"512","role":"assistant","kind":"text","ts":"2025-11-01T12:00:00.000Z","text":"Done."}]}}
 ```
 
 Each request names one Moomux session. The core verifies a running Codex
@@ -1117,8 +1117,10 @@ The snapshot contains up to 100 complete messages. It accepts legacy
 `UserMessage` and `AgentMessage` items with a matching thread ID in paginated
 history. It checks the last 4 MiB first. If that window contains no user
 message, it can extend to 16 MiB to recover a question buried by tool output.
-IDs are byte offsets within this thread. A `cut` item was shortened. `more` indicates that the read was bounded. Tool calls, reasoning,
-images, raw response items and partial writes are omitted.
+IDs are byte offsets within this thread. A `cut` item was shortened. `more`
+indicates that the read was bounded. `ts` is when Codex recorded the message.
+Images, raw response items and partial writes are omitted. So are tool calls
+and reasoning, unless the client asks for `work`, below.
 If the core cannot verify a conversation, never substitute another session
 in the same folder.
 
@@ -1138,6 +1140,51 @@ An idle thread, a pending send on its own, and read-only, picker and
 history requests omit the hint. Each page replaces the previous hint.
 Missing or unfamiliar values keep the normal busy display on a busy page.
 Older clients can ignore the extra key.
+
+#### What Codex did between messages
+
+Ask with `work` to also get Codex's steps, on `CodexMessages` and on each
+`ConversationHistory` pull for a Codex cursor:
+
+```jsonc
+{"method":"CodexMessages","args":{"id":"moomux:a","work":true}}
+{"result":{"thread":"…","more":false,"items":[
+  {"id":"128","ts":"2025-11-01T12:00:00.000Z","role":"user","kind":"text","text":"Run the tests."},
+  {"id":"512:0","ts":"2025-11-01T12:00:01.120Z","role":"assistant","kind":"tool_call","tool":"shell","tool_id":"exec-1","summary":"go test ./...","text":"{\"command\":\"go test ./...\"}"},
+  {"id":"512:1","ts":"2025-11-01T12:00:09.340Z","role":"user","kind":"tool_result","tool_id":"exec-1","text":"ok"}]}}
+```
+
+Steps are the same items `Conversation` sends for Claude, in order among the
+messages. `ts` on a call is when the step began and on its result when it
+ended. IDs stay the same across reads.
+
+| `tool` | Input in `text` | Result |
+|---|---|---|
+| `shell` | `command` | output; `error` when it failed |
+| `apply_patch` | `files` | `patch`, one entry a file; the error output when it failed |
+| `mcp__<server>__<tool>` | the tool's arguments | its text; `images` counts images left out |
+| `web_search` | `query` | none |
+| `view_image` | `path` | none |
+
+A reasoning summary is a `thinking` item. Codex often records none.
+
+- Codex files a step only when it ends, so a running command is not here yet.
+- A step Codex adds in a later version is left out until the core knows it.
+- Plans are left out. The plan tool is off by default, and Codex 0.180
+  records its use only as code inside another call.
+- Text and each step's diff stop at 2 KiB, with `cut`. A page holds about
+  128 KiB of steps, newest first; `work_cut: true` says older ones between
+  its messages were left out.
+- Steps don't count toward the 100 messages or change `before`, `more` or a
+  token. A step is never the message a reply answers.
+
+- With `work` a page has an opaque `revision`. Send it back as `revision` on
+  the next read: if the items are still the same, the answer has
+  `unchanged: true` and `items: []`, and the client keeps the ones it has.
+  All other fields are current, so replace those as usual.
+
+A client that doesn't ask gets messages only, as before. An older core
+ignores the arguments.
 
 #### Earlier Codex messages
 
