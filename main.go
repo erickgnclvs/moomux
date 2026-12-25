@@ -83,6 +83,8 @@ Usage:
   moomux tag ...    Tag the session whose worktree you're currently in with
                      a ticket and/or PR URL, or with no flags print its
                      current ticket/PR. Run 'moomux tag -h' for its flags.
+  moomux move ...   Move sessions into a folder, or back to the top level.
+                     Run 'moomux move -h' for its usage.
   moomux park ...   Stop tmux and close the terminal tab for a named
                      session, keeping its worktree/branch (same as pressing
                      'x' in the TUI). Parking the session you're in takes
@@ -165,6 +167,21 @@ func main() {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "tag" {
 		if err := runTag(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "move" {
+		folder, names, err := parseMoveArgs(os.Args[2:], os.Stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(2)
+		}
+		if err := runMove(folder, names); err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
 			os.Exit(1)
 		}
@@ -748,6 +765,88 @@ func orNone(s string) string {
 		return "none"
 	}
 	return s
+}
+
+const moveUsage = `Usage: moomux move -folder <folder> [<session>...]
+
+File sessions under a folder, creating it if it doesn't exist yet. An empty
+name (-folder '') moves them back to the top level. <session> is a session
+name, its project:name ID, or its tmux session name; with none, it moves the
+session this command runs in. Running agents are not interrupted. Flags go
+before the names.
+
+`
+
+// parseMoveArgs reads `moomux move`'s arguments without touching any session.
+// -folder has to be passed, even if empty: empty means the top level, so
+// leaving it out can't mean the same thing.
+func parseMoveArgs(args []string, out io.Writer) (folder string, names []string, err error) {
+	fs := flag.NewFlagSet("move", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.StringVar(&folder, "folder", "", "folder to move the sessions into (created if it doesn't exist yet; empty for the top level)")
+	fs.Usage = func() {
+		fmt.Fprint(out, moveUsage)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", nil, err
+	}
+	passed := false
+	fs.Visit(func(*flag.Flag) { passed = true })
+	if !passed {
+		return "", nil, errors.New("move: -folder is required, before any session names (run 'moomux move -h')")
+	}
+	return folder, fs.Args(), nil
+}
+
+// moveTargets resolves every name before anything moves, so a typo in one
+// moves none of them. No names means the caller's own session.
+func moveTargets(a *app.App, names []string) ([]session.Session, error) {
+	if len(names) == 0 {
+		s, err := currentSession(a)
+		return []session.Session{s}, err
+	}
+	targets := make([]session.Session, 0, len(names))
+	for _, name := range names {
+		s, err := sessionByName(a.Store.All(), name)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, s)
+	}
+	return targets, nil
+}
+
+// runMove implements `moomux move`. It goes through a running `moomux serve`
+// when there is one: folders live in config, which a core re-reads only when
+// it writes, so a folder created or emptied behind its back would stay
+// missing from, or lingering in, every front end's folder list.
+func runMove(folder string, names []string) error {
+	a, err := newApp()
+	if err != nil {
+		return err
+	}
+	targets, err := moveTargets(a, names)
+	if err != nil {
+		return fmt.Errorf("move: %w", err)
+	}
+	var core tui.Backend = a
+	home, _ := os.UserHomeDir()
+	if c, _, _, err := connect(ipc.DefaultSocket(home)); err == nil {
+		core = c
+	}
+	for _, s := range targets {
+		moved, err := core.SetSessionFolder(s.ID, folder)
+		if err != nil {
+			return fmt.Errorf("move %s: %w", s.ID, err)
+		}
+		if moved.Folder == "" {
+			fmt.Printf("moved %s to the top level\n", s.ID)
+		} else {
+			fmt.Printf("moved %s to %s\n", s.ID, moved.Folder)
+		}
+	}
+	return nil
 }
 
 const parkUsage = `Usage: moomux park <session>
