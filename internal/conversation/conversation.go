@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/erickgnclvs/moomux/internal/prompt"
@@ -201,7 +202,24 @@ type ClaudeRecord struct {
 	CWD       string `json:"cwd"`
 	SessionID string `json:"sessionId"`
 	UpdatedAt int64  `json:"updatedAt"`
+	PID       int    `json:"pid"`
+	Version   string `json:"version"`
+	Status    string `json:"status"`
 	Tmux      string `json:"tmux"` // "<session>:@<window>.%<pane>", recorded once at startup
+}
+
+// InTurn reports whether this Claude is alive and may still be writing. A
+// killed Claude leaves its record behind saying "busy", so the process
+// counts too. "shell" is a finished turn with a command still running.
+func (r ClaudeRecord) InTurn() bool {
+	return r.Status != "idle" && r.Status != "shell" &&
+		r.PID > 0 && !errors.Is(syscall.Kill(r.PID, 0), syscall.ESRCH)
+}
+
+// ClaudeSettings is the user's Claude Code settings file.
+func ClaudeSettings() (string, error) {
+	root, err := claudeDir()
+	return filepath.Join(root, "settings.json"), err
 }
 
 // ClaudeRunning lists the records of every running Claude.

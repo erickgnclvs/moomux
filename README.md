@@ -428,7 +428,7 @@ moomux leaves its data in place. To remove it too, delete these after you have d
 - `~/.config/moomux/`: settings, session list, userscripts
 - `~/.local/share/moomux/`: log, socket, and the default worktree root. **Worktrees live here**, so check for unmerged work first.
 
-moomux also added things to other tools. Remove them by hand if you want them gone: the `moomux hook ...` entries in `~/.claude/settings.json` (and `~/.codex/hooks.json`), the `kill`, `tag`, `spawn` and `reseed` commands under `~/.claude/commands/`, `~/.agents/skills/`, `~/.gemini/config/skills/` and `~/.codex/prompts/`, and the moomux block in `~/.tmux.conf`.
+moomux also added things to other tools. Remove them by hand if you want them gone: the `moomux hook ...` entries in `~/.claude/settings.json` (and `~/.codex/hooks.json`), the `MessageDisplay` entry in `~/.claude/settings.json` that names `moomux/live` (added when the app shows a reply as Claude writes it), the `kill`, `tag`, `spawn` and `reseed` commands under `~/.claude/commands/`, `~/.agents/skills/`, `~/.gemini/config/skills/` and `~/.codex/prompts/`, and the moomux block in `~/.tmux.conf`.
 
 ## Troubleshooting
 

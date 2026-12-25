@@ -101,6 +101,9 @@ type Args struct {
 	Thread string `json:"thread,omitempty"`
 	// Before is the opaque cursor from a conversation page.
 	Before string `json:"before,omitempty"`
+	// Draft asks Conversation for the reply as Claude writes it. Opt in: it
+	// has a cost on the host, and an app that can't show it shouldn't pay.
+	Draft bool `json:"draft,omitempty"`
 	// PendingPrompt matches the open Conversation. Omitting Token previews
 	// the input. A nonempty Token confirms setting aside exactly that input.
 	Transcript string `json:"transcript,omitempty"`

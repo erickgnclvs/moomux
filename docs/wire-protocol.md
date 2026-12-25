@@ -1358,8 +1358,8 @@ explicit open. Never replay an answer or fall back to typing keys.
 ```
 
 `Conversation` is a read-only stream. The core finds the live Claude session's
-transcript, sends its newest 300 items, then checks the file every 500 ms and
-sends what was appended. Chat uses separate requests to send messages,
+transcript, sends its newest 300 items, then checks the file every 500 ms
+(100 ms with `draft`) and sends what was appended. Chat uses separate requests to send messages,
 answer menus and interrupt a turn, as described below.
 
 Which transcript: Claude's own per-process record,
@@ -1403,6 +1403,46 @@ after `/clear`, or a file that shrank), `reset: false` extends it. `more:
 true` says older items exist that were not sent. `items` is always a list,
 never `null`. A line Claude is halfway through writing is held back until its
 newline arrives, so no item is ever sent half-built.
+
+**Text while Claude writes it.** The transcript gets a block only when it is
+complete. Ask with `draft` to also get the reply in progress:
+
+```jsonc
+{"method": "Conversation", "args": {"id": "moomux:a", "draft": true}}
+
+{"reset": false, "more": false, "items": [], "draft": {"id": "…", "text": "## Tea\n\nIt is old.\n"}}
+{"reset": false, "more": false, "items": [ /* the finished block */ ], "draft": null}
+```
+
+- `text` is the whole reply so far, in the agent's own Markdown, never a
+  delta. It grows by complete lines, so a long paragraph arrives at once.
+  Like an item it is capped at 16 KiB, keeps its start, and then has `cut`.
+- A frame without `draft` changes nothing. `null` removes the draft. A
+  `reset` also removes it, unless that frame carries one.
+- The frame with the finished block clears the draft, or replaces it with the
+  next message's. `draft.id` is stable while one message grows, but is not the
+  ID of the item that follows.
+- A draft is not a message. Never store it, count it as read or add it to
+  `items`. One that ends without a block (an interrupt, a killed Claude) is
+  gone. An interrupt clears it with the transcript's marker, a killed Claude
+  within a few seconds.
+- At most ten draft frames a second. Thinking and subagents have none, and a
+  short reply may finish without one.
+- An app that first opens a chat in the middle of a message gets no draft
+  until the next one. A reconnect within a minute gets the whole text.
+
+A client that doesn't ask gets no draft frames. An older core ignores the
+argument, so a missing `draft` means only that there is nothing to show.
+
+The text comes from Claude Code's `MessageDisplay` hook (2.1.152 and later),
+which runs for each batch of completed lines. The first request with `draft`
+for a Claude that supports it adds one entry to the user's Claude Code
+`settings.json`, beside any hooks already there. A running Claude picks it
+up. The hook appends to `~/.local/share/moomux/live/<conversation>.<core pid>`
+only if that file exists, and the core keeps it only while a client that
+asked is connected, plus a minute. Otherwise the hook is one short `sh`
+that writes nothing. If hooks are disabled or the settings file can't be
+changed, the chat works as before without drafts.
 
 **Recognizing a conversation.** A reset for a Claude transcript carries an
 opaque `transcript` key, even before the first message. It stays the same

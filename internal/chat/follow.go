@@ -17,6 +17,12 @@ import (
 var (
 	// pollEvery is how often the transcript is checked for new lines.
 	pollEvery = 500 * time.Millisecond
+	// draftEvery replaces pollEvery on a stream with drafts, and so caps
+	// draft frames at ten a second. The transcript is read on the same tick:
+	// the finished block and the end of its draft share a frame.
+	draftEvery = 100 * time.Millisecond
+	// writingEvery is how often a shown draft's Claude is checked on.
+	writingEvery = time.Second
 	// resolveEvery is how often the transcript's path is asked for again:
 	// /clear starts a new conversation file.
 	resolveEvery = 2 * time.Second
@@ -39,6 +45,9 @@ type Frame struct {
 	Items      []Item `json:"items"`
 	Before     string `json:"before,omitempty"`
 	Recap      *Recap `json:"recap,omitempty"`
+	// Draft is absent when unchanged, null when there is none now, else the
+	// whole text so far. Only a stream that asked for drafts has it.
+	Draft **Draft `json:"draft,omitempty"`
 }
 
 // TranscriptID is the opaque identity of one Conversation stream. A fork can
@@ -58,7 +67,10 @@ func TranscriptID(path string) string {
 // writes its file only with the first prompt. Follow returns resolve's
 // first error before any emit, a later ErrNotClaude, a read error, emit's
 // error, or ctx.Err().
-func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame) error) error {
+//
+// live, if not nil, adds drafts: it names where the replies of a transcript
+// appear as Claude writes them, or nil when that Claude offers none.
+func Follow(ctx context.Context, resolve func() (string, error), live func(path string) *Live, emit func(Frame) error) error {
 	path, err := resolve()
 	if err != nil {
 		return err
@@ -66,13 +78,40 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 	var off int64
 	var recap Recap
 	var showRecap bool
+	var draft *drafter
+	closeDraft := func() {
+		if draft != nil {
+			draft.live.Close()
+			draft = nil
+		}
+	}
+	defer func() { closeDraft() }()
+	attach := func() {
+		if live == nil || draft != nil {
+			return
+		}
+		if l := live(path); l != nil {
+			draft = &drafter{live: *l}
+		}
+	}
 	open := func(p string) error {
 		recap = Recap{}
 		frame, end, err := read(p, 0, backlog, "", &recap)
 		if err != nil {
 			return err
 		}
+		if p != path {
+			closeDraft()
+		}
 		path, off = p, end
+		attach()
+		if draft != nil {
+			// A reset clears the client's draft, so what was sent is moot.
+			draft.sent, draft.finished = nil, nil
+			draft.poll()
+			draft.observe(frame.Items)
+			frame.Draft = draft.update()
+		}
 		frame.Transcript = TranscriptID(p)
 		frame.Reset = true
 		showRecap = frame.More
@@ -84,10 +123,16 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 	if err := open(path); err != nil {
 		return err
 	}
-	poll := time.NewTicker(pollEvery)
+	every := pollEvery
+	if live != nil {
+		every = min(every, draftEvery)
+	}
+	poll := time.NewTicker(every)
 	defer poll.Stop()
 	again := time.NewTicker(resolveEvery)
 	defer again.Stop()
+	writing := time.NewTicker(writingEvery)
+	defer writing.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -105,32 +150,54 @@ func Follow(ctx context.Context, resolve func() (string, error), emit func(Frame
 					return err
 				}
 			}
-		case <-poll.C:
-			fi, err := os.Stat(path)
-			if err != nil {
-				continue // gone for now; resolve may name another
+			// Claude may have started, or its hook been added, since.
+			attach()
+		case <-writing.C:
+			if draft != nil {
+				draft.check() // the next poll sends what this changed
 			}
-			if fi.Size() < off {
+		case <-poll.C:
+			// Before the transcript: a draft read after it could be of a
+			// block this tick missed, and show the text twice.
+			if draft != nil {
+				draft.poll()
+			}
+			fi, err := os.Stat(path)
+			if err != nil && !os.IsNotExist(err) {
+				continue
+			}
+			var frame Frame
+			switch {
+			case err != nil:
+				// Not written yet, or gone for now; resolve may name another.
+			case fi.Size() < off:
 				if err := open(path); err != nil {
 					return err
 				}
 				continue
-			}
-			if fi.Size() == off {
-				continue
-			}
-			frame, end, err := read(path, off, 0, "", &recap)
-			if err != nil {
-				return err
-			}
-			off = end
-			if len(frame.Items) > 0 {
-				if showRecap {
-					frame.Recap = recap.snapshot()
-				}
-				if err := emit(frame); err != nil {
+			case fi.Size() > off:
+				var end int64
+				frame, end, err = read(path, off, 0, "", &recap)
+				if err != nil {
 					return err
 				}
+				off = end
+			}
+			if draft != nil {
+				draft.observe(frame.Items)
+				frame.Draft = draft.update()
+			}
+			if len(frame.Items) == 0 && frame.Draft == nil {
+				continue
+			}
+			if frame.Items == nil {
+				frame.Items = []Item{}
+			}
+			if showRecap && len(frame.Items) > 0 {
+				frame.Recap = recap.snapshot()
+			}
+			if err := emit(frame); err != nil {
+				return err
 			}
 		}
 	}
