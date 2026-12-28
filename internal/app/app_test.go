@@ -3990,6 +3990,98 @@ func TestStartFirstPromptCodexRequiresPasteMode(t *testing.T) {
 	}
 }
 
+// Antigravity (`agy`) enables bracketed paste on startup while still signing
+// in or showing its workspace trust dialog. A stable startup screen with that
+// flag set must not receive the first prompt.
+func TestStartFirstPromptAntigravityWaitsForComposer(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	ready := rule + "\n> Auto mode: edits & safe commands auto-approved\n" + rule + "\n? for shortcuts"
+	for _, autoSubmit := range []bool{false, true} {
+		t.Run(fmt.Sprint(autoSubmit), func(t *testing.T) {
+			a, _, tm := newTestApp(t, map[string]config.Project{})
+			if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "antigravity", TmuxSession: "demo:x"}); err != nil {
+				t.Fatal(err)
+			}
+			startup := []string{
+				"env AGY_CLI_OSC7501=on agy --dangerously-skip-permissions",
+				"Welcome to the Antigravity CLI. Signing in..",
+				"Welcome to the Antigravity CLI. Signing in..",
+				"Welcome to the Antigravity CLI. Signing in..",
+				"Welcome to the Antigravity CLI. Signing in..",
+			}
+			tm.seq = map[string][]string{
+				"capture-pane -p -t =demo:x:^": append(startup, ready, ready, ready),
+			}
+			if err := a.StartFirstPrompt("demo:x", "do the thing", autoSubmit); err != nil {
+				t.Fatal(err)
+			}
+			captures := 0
+			for _, call := range tm.calls {
+				if call[0] == "capture-pane" {
+					captures++
+				}
+				if call[0] == "load-buffer" && captures <= len(startup) {
+					t.Fatalf("pasted into startup screen after %d captures", captures)
+				}
+			}
+			if !tm.called("load-buffer do the thing") {
+				t.Fatal("never pasted prompt")
+			}
+		})
+	}
+}
+
+func TestStartFirstPromptAntigravityRefusesUnreadyPane(t *testing.T) {
+	screens := []struct {
+		name   string
+		screen string
+	}{
+		{"signing in", "Welcome to the Antigravity CLI. You are currently not signed in.\nSigning in.."},
+		{"empty", ""},
+		{"shell failure", "zsh: command not found: agy"},
+		{"trust dialog", "Accessing workspace:\n/tmp\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit"},
+		{"unbordered prompt", "> Yes, I trust this folder\n  No, exit"},
+	}
+	for _, tc := range screens {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, tm := newTestApp(t, map[string]config.Project{})
+			if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "antigravity", TmuxSession: "demo:x"}); err != nil {
+				t.Fatal(err)
+			}
+			tm.out["capture-pane -p -t =demo:x:^"] = tc.screen
+			if err := a.StartFirstPrompt("demo:x", "do the thing", true); err == nil {
+				t.Fatal("expected readiness error")
+			}
+			if tm.called("load-buffer") || tm.called("send-keys") {
+				t.Fatalf("sent input to unready Antigravity pane: %v", tm.calls)
+			}
+		})
+	}
+}
+
+func TestStartFirstPromptAntigravityRequiresPasteMode(t *testing.T) {
+	rule := strings.Repeat("─", 40)
+	composer := rule + "\n>\n" + rule + "\n? for shortcuts"
+	for _, flagError := range []bool{false, true} {
+		t.Run(fmt.Sprint(flagError), func(t *testing.T) {
+			a, _, tm := newTestApp(t, map[string]config.Project{})
+			if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "antigravity", TmuxSession: "demo:x"}); err != nil {
+				t.Fatal(err)
+			}
+			tm.out["capture-pane -p -t =demo:x:^"] = composer
+			flag := "display-message -p -t =demo:x:^ #{bracket_paste_flag}"
+			tm.out[flag] = "0"
+			tm.failOn[flag] = flagError
+			if err := a.StartFirstPrompt("demo:x", "do the thing", false); err == nil {
+				t.Fatal("expected readiness error")
+			}
+			if tm.called("load-buffer") {
+				t.Fatal("pasted without bracketed paste enabled")
+			}
+		})
+	}
+}
+
 func TestStartFirstPromptNoopOnEmptyPrompt(t *testing.T) {
 	a, _, tm := newTestApp(t, map[string]config.Project{})
 	if err := a.StartFirstPrompt("demo:x", "", true); err != nil {
