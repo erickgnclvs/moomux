@@ -52,6 +52,48 @@ func TestOpenCodeRootStatus(t *testing.T) {
 	}
 }
 
+func TestAntigravityTerminalState(t *testing.T) {
+	if !ReportsTerminalState("antigravity") {
+		t.Fatal("ReportsTerminalState(\"antigravity\") = false, want true")
+	}
+	records := []string{
+		"state=clear",
+		"state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbiByZXF1aXJlZA==",
+		"state=working:app=antigravity:title=Rml4IGJ1Zw==",
+		"state=blocked:id=subagent:app=antigravity:kind=permission",
+		"state=blocked:app=antigravity:kind=permission:msg=QXBwbHkgcGF0Y2g=",
+		"state=working:app=antigravity",
+		"state=blocked:app=antigravity:kind=question",
+		"state=idle:app=antigravity",
+		"state=working:app=codex",
+		"state=working:app=antigravity",
+		"state=error:app=antigravity",
+		"state=done:app=antigravity",
+	}
+	var stream strings.Builder
+	for _, r := range records {
+		stream.WriteString("\x1b]7501;" + r + "\x07")
+	}
+	var got []watcher.State
+	err := readTerminalState(iotest.OneByteReader(strings.NewReader(stream.String())), "antigravity", func(s watcher.State) error {
+		got = append(got, s)
+		return nil
+	})
+	want := []watcher.State{
+		watcher.NeedsInput,
+		watcher.Working,
+		watcher.NeedsInput,
+		watcher.Working,
+		watcher.NeedsInput,
+		watcher.Done,
+		watcher.Working,
+		watcher.Done,
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %v (%v), want %v", got, err, want)
+	}
+}
+
 // The pipe outlives the agent. Quit OpenCode, start Claude Code in the same
 // pane, and OpenCode's last "done" must not stand in for Claude's state.
 func TestSessionStatesDropsReportOnceItsCommandLeaves(t *testing.T) {

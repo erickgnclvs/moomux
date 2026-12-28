@@ -34,16 +34,23 @@ func sqliteQuery(dbPath, query string) string {
 }
 
 func sqliteQueryContext(ctx context.Context, dbPath, query string) string {
+	out, _, err := sqliteQueryRaw(ctx, dbPath, query)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+func sqliteQueryRaw(ctx context.Context, dbPath, query string) (stdout, stderr string, err error) {
 	cmd := exec.CommandContext(ctx, "sqlite3", dbPath, query)
 	// Without WaitDelay, Output can still block past ctx's deadline: if
 	// sqlite3 forked a child that inherited the output pipe, killing
 	// sqlite3 alone doesn't close it.
 	cmd.WaitDelay = min(queryTimeout, 2*time.Second)
+	var errBuf strings.Builder
+	cmd.Stderr = &errBuf
 	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), errBuf.String(), err
 }
 
 // sqlQuote renders s as a single-quoted SQL string literal. These queries go
@@ -114,21 +121,36 @@ func FirstAntigravity(home, worktreePath string, since time.Time) string {
 	if _, err := os.Stat(dbPath); err != nil {
 		return ""
 	}
-	// workspace_uris holds percent-escaped file:// URIs. Matching the
-	// escaped spelling built here — rather than decoding in SQL, which only
-	// ever covered %20 — keeps paths with a '#', '%' or '?' in them working.
-	uris := []string{
-		sqlQuote("file://" + (&url.URL{Path: worktreePath}).EscapedPath()),
-		sqlQuote("file://" + worktreePath),
+	// workspace_uris holds percent-escaped file:// URIs (usually symlink-resolved).
+	// Matching both raw and resolved paths covers symlinked worktrees on macOS,
+	// and percent-escaping keeps paths with '#', '%' or '?' working.
+	paths := []string{worktreePath}
+	if real, err := filepath.EvalSymlinks(worktreePath); err == nil && real != worktreePath {
+		paths = append(paths, real)
 	}
-	query := `SELECT COALESCE(NULLIF(c.preview, ''), c.title)
+	uris := make([]string, 0, len(paths)*2)
+	for _, p := range paths {
+		uris = append(uris,
+			sqlQuote("file://"+(&url.URL{Path: p}).EscapedPath()),
+			sqlQuote("file://"+p),
+		)
+	}
+	base := `SELECT COALESCE(NULLIF(c.preview, ''), c.title)
 FROM conversation_summaries c, json_each(c.workspace_uris) j
 WHERE json_valid(c.workspace_uris)
   AND j.value IN (` + strings.Join(uris, ", ") + `)
-  AND COALESCE(NULLIF(c.preview, ''), c.title) != ''` + antigravitySince(since) + `
-ORDER BY c.last_modified_time ASC
-LIMIT 1`
-	return sqliteQuery(dbPath, query)
+  AND COALESCE(NULLIF(c.preview, ''), c.title) != ''` + antigravitySince(since)
+	order := "\nORDER BY datetime(substr(c.last_modified_time, 1, 19)) ASC\nLIMIT 1"
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	defer cancel()
+	out, stderr, err := sqliteQueryRaw(ctx, dbPath, base+"\n  AND c.non_top_level = 0"+order)
+	if err != nil && strings.Contains(stderr, "no such column") {
+		out, _, err = sqliteQueryRaw(ctx, dbPath, base+order)
+	}
+	if err != nil {
+		return ""
+	}
+	return out
 }
 
 // The three *Since helpers drop a prior session's rows when a worktree path is
@@ -139,7 +161,7 @@ func antigravitySince(since time.Time) string {
 	if since.IsZero() {
 		return ""
 	}
-	return "\n  AND datetime(c.last_modified_time) >= datetime(" + sqlQuote(since.UTC().Format("2006-01-02 15:04:05")) + ")"
+	return "\n  AND datetime(substr(c.last_modified_time, 1, 19)) >= datetime(" + sqlQuote(since.UTC().Format("2006-01-02 15:04:05")) + ")"
 }
 
 // openCodeSince compares time_created, which opencode stores in milliseconds.

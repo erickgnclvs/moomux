@@ -54,7 +54,9 @@ func (c *Client) SessionStates() map[string]string {
 }
 
 // ReportsTerminalState identifies agents that publish OSC 7501.
-func ReportsTerminalState(agent string) bool { return agent == "codex" || agent == "opencode" }
+func ReportsTerminalState(agent string) bool {
+	return agent == "codex" || agent == "opencode" || agent == "antigravity"
+}
 
 // ObserveTerminal also covers live sessions created before the core upgraded.
 func (c *Client) ObserveTerminal(session, agent string) {

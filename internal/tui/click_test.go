@@ -38,7 +38,7 @@ var testAgentOptions = []config.AgentOption{
 			"gpt-5.6-luna":  {"default"},
 		}},
 	{Name: "opencode", Models: []string{"default"}, Thinking: []string{"default"}},
-	{Name: "antigravity", Models: []string{"default"}, Thinking: []string{"default", "low", "medium", "high"}},
+	{Name: "antigravity", Models: []string{"default"}, Thinking: []string{"default", "low", "medium", "high", "xhigh", "max"}},
 }
 
 type fakeBackend struct {

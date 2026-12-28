@@ -49,3 +49,23 @@ func TestEnsureCommandsWriteDiscoverableSkills(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureCommandsPreserveUserOwnedSkill(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".gemini", "config", "skills", "kill", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const custom = "---\nname: kill\ndescription: user custom skill\n---\n\nDo my own thing.\n"
+	if err := os.WriteFile(path, []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := EnsureKillCommand(home)
+	if err != nil || changed {
+		t.Fatalf("EnsureKillCommand = (%v, %v), want (false, nil)", changed, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != custom {
+		t.Fatalf("user skill overwritten: got %q, err %v", got, err)
+	}
+}

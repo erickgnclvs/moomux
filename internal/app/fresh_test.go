@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,13 @@ func freshFixture(t *testing.T) (*App, *fakeTmuxRunner, session.Session) {
 	for _, name := range []string{"claude", "codex", "opencode", "agy"} {
 		if name == "codex" {
 			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nprintf '%s\\n' --no-daemon\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if name == "agy" {
+			// Real `agy --help` writes its usage text to stderr.
+			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nprintf '%s\\n' --no-server >&2\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			continue
@@ -338,7 +346,7 @@ func TestFreshAttachRefusesUnownedIDAndResumesPinnedID(t *testing.T) {
 			}
 			want := "codex --no-daemon resume fresh --yolo"
 			if agent == "antigravity" {
-				want = "agy --dangerously-skip-permissions --conversation fresh"
+				want = "AGY_CLI_OSC7501=on agy --no-server --dangerously-skip-permissions --conversation fresh"
 			}
 			found := false
 			for _, call := range tm.calls {
@@ -383,5 +391,68 @@ func TestStartFreshStoreFailureDoesNotLaunch(t *testing.T) {
 	}
 	if tm.called("new-session") {
 		t.Fatal("launched without durable fresh identity")
+	}
+}
+
+func TestAntigravityReviveResumesLatestWorktreeConversation(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	a, tm, old := freshFixture(t)
+	old.Agent = "antigravity"
+	old.Conversation = nil
+	if err := a.Store.Put(old); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "conversation_summaries.db")
+	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	schema := `CREATE TABLE conversation_summaries (
+		conversation_id TEXT,
+		last_modified_time TEXT,
+		workspace_uris TEXT,
+		non_top_level INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO conversation_summaries VALUES
+		('c-old', '2026-09-01 10:00:00+00:00', ` + sqlLiteral(`["file://`+old.WorktreePath+`"]`) + `, 0),
+		('c-latest', '2026-09-02 10:00:00+00:00', ` + sqlLiteral(`["file://`+old.WorktreePath+`"]`) + `, 0),
+		('c-sub', '2026-09-03 10:00:00+00:00', ` + sqlLiteral(`["file://`+old.WorktreePath+`"]`) + `, 1);`
+	if out, err := exec.Command("sqlite3", db, schema).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if _, err := a.EnsureTmux(old.ID); err != nil {
+		t.Fatal(err)
+	}
+	want := "env AGY_CLI_OSC7501=on agy --dangerously-skip-permissions --conversation c-latest"
+	found := false
+	for _, call := range tm.calls {
+		if slices.Contains(call, want) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("revive did not resume latest Antigravity conversation %q: %v", want, tm.calls)
+	}
+}
+
+func TestStartFreshAntigravityOmitsNoServerOnOlderAgy(t *testing.T) {
+	a, tm, old := freshFixture(t)
+	bin := t.TempDir()
+	if err := os.Symlink("/usr/bin/true", filepath.Join(bin, "agy")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := a.StartFresh(old.ID, "antigravity"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range tm.calls {
+		text := strings.Join(call, " ")
+		if strings.Contains(text, "--no-server") {
+			t.Fatalf("older agy received unsupported --no-server: %s", text)
+		}
+		if strings.Contains(text, "env MOOMUX_FRESH_EXE=") && strings.Contains(text, " env AGY_CLI_OSC7501=on") {
+			t.Fatalf("nested env wrappers in launch command: %s", text)
+		}
 	}
 }

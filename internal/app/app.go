@@ -177,12 +177,12 @@ var agentOptionsTable = []config.AgentOption{
 		Thinking: []string{"default"},
 	},
 	{
-		// No source lists agy's models, so the picker offers only its
-		// default. A model named elsewhere (`moomux spawn -model`) still
-		// reaches agy; see buildAgentCmd for why --effort is then dropped.
+		// agent-usage does not yet serve agy's models, so the picker offers
+		// only "default" here while exposing agy's full --effort range. A
+		// model named elsewhere (`moomux spawn -model`) still reaches agy.
 		Name:     "antigravity",
 		Models:   []string{"default"},
-		Thinking: []string{"default", "low", "medium", "high"},
+		Thinking: []string{"default", "low", "medium", "high", "xhigh", "max"},
 	},
 }
 
@@ -364,6 +364,13 @@ func reasoningEffortFlag(agent, thinking string) string {
 // reasoning-effort flag when requested and supported.
 func buildAgentCmd(agent string, dangerous bool, model, thinking, openCodeAgent string) string {
 	cmd := agentCmd(agent)
+	if agent == "antigravity" {
+		// agy probes for OSC 7501 support with ESC]7501;? and stays quiet when
+		// the terminal doesn't answer (tmux never does). Setting this enables
+		// OSC 7501 so tmux's pipe-pane observer gets live working/needs-input/done
+		// state; older agy versions ignore it and fall back to SQLite.
+		cmd = "env AGY_CLI_OSC7501=on " + cmd
+	}
 	if dangerous {
 		if flag := dangerousFlag(agent); flag != "" {
 			cmd += " " + flag
@@ -386,23 +393,8 @@ func buildAgentCmd(agent string, dangerous bool, model, thinking, openCodeAgent 
 	if flag := modelFlag(model); flag != "" {
 		cmd += " " + flag
 	}
-	// Every agy model bakes its own effort into the model id, and agy hard-errors
-	// on --effort alongside --model. So --effort only applies to "default".
-	//
-	// The level is then dropped outright rather than falling back to a
-	// prompt prefix: FirstPrompt keys that fallback off reasoningEffortFlag
-	// being empty, which it isn't here. Warn, because the TUI's hint only
-	// covers the TUI — `moomux spawn -model X -thinking Y` would otherwise
-	// eat -thinking in silence, as would a project's configured `model =`.
-	effortOK := agent != "antigravity" || model == "" || model == "default"
-	flag := reasoningEffortFlag(agent, thinking)
-	switch {
-	case flag == "":
-	case effortOK:
+	if flag := reasoningEffortFlag(agent, thinking); flag != "" {
 		cmd += " " + flag
-	default:
-		slog.Warn("thinking level ignored: agy rejects --effort alongside --model, and this model already carries its own effort",
-			"agent", agent, "model", model, "thinking", thinking)
 	}
 	return cmd
 }
@@ -1443,6 +1435,7 @@ var stuckPromptMarkers = []string{
 	"password:",
 	"verification code",
 	"do you trust the files",
+	"trust this folder?",
 }
 
 // stuckPromptMarker returns the first stuckPromptMarkers substring found in

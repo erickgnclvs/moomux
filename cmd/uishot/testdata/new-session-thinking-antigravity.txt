@@ -23,7 +23,7 @@
 ╭──────────────────────────────────────────────────────────╮
 │                                                          │
 │                                                          │
-│  thinking:  [default]  low  medium  high                 │
+│  thinking:  [default]  low  medium  high  xhigh  max     │
 │                                                          │
 │  > session name (optional)                               │
 │                                                          │
@@ -48,7 +48,7 @@
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                      │
 │                                                                      │
-│  thinking:  [default]  low  medium  high                             │
+│  thinking:  [default]  low  medium  high  xhigh  max                 │
 │                                                                      │
 │  > session name (optional)                                           │
 │                                                                      │
@@ -78,7 +78,7 @@
            │  >                                                                         │           
            │  >                                                                         │           
            │                                                                            │           
-           │  thinking:  [default]  low  medium  high                                   │           
+           │  thinking:  [default]  low  medium  high  xhigh  max                       │           
            │                                                                            │           
            │  > session name (optional)                                                 │           
            │                                                                            │           

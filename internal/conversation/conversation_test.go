@@ -309,3 +309,83 @@ func TestClaudeTranscriptRenamedSession(t *testing.T) {
 		t.Fatalf("ClaudeTranscript = %q with no pane of ours recorded, want the not-found error", got)
 	}
 }
+
+func TestLatestAntigravityPicksNewestTopLevelConversation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+
+	realDir := filepath.Join(t.TempDir(), "wt with spaces #1")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(t.TempDir(), "wt-link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sql(t, db, `CREATE TABLE conversation_summaries (
+		conversation_id TEXT,
+		last_modified_time TEXT,
+		workspace_uris TEXT,
+		non_top_level INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO conversation_summaries VALUES
+		('older', '2026-09-01 10:00:00+00:00', '["file://`+resolved+`"]', 0),
+		('newest', '2026-09-02 10:00:00+00:00', '["file://`+resolved+`"]', 0),
+		('subagent', '2026-09-03 10:00:00+00:00', '["file://`+resolved+`"]', 1),
+		('other-wt', '2026-09-04 10:00:00+00:00', '["file:///other/wt"]', 0);`)
+
+	if got := LatestAntigravity(linkDir); got != "newest" {
+		t.Fatalf("LatestAntigravity(%q) = %q, want newest", linkDir, got)
+	}
+
+	// A worktree with only a subagent row must not adopt the subagent.
+	subOnly := filepath.Join(t.TempDir(), "sub-only")
+	if err := os.MkdirAll(subOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subResolved, _ := filepath.EvalSymlinks(subOnly)
+	sql(t, db, `INSERT INTO conversation_summaries VALUES
+		('only-sub', '2026-09-05 10:00:00+00:00', '["file://`+subResolved+`"]', 1);`)
+	if got := LatestAntigravity(subOnly); got != "" {
+		t.Fatalf("LatestAntigravity(subOnly) = %q, want empty", got)
+	}
+}
+
+func TestLatestAntigravityFallsBackWithoutNonTopLevelColumn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	sql(t, db, `CREATE TABLE conversation_summaries (
+		conversation_id TEXT,
+		last_modified_time TEXT,
+		workspace_uris TEXT
+	);
+	INSERT INTO conversation_summaries VALUES
+		('old', '2026-09-01 10:00:00+00:00', '["file:///wt/a"]'),
+		('new', '2026-09-02 10:00:00+00:00', '["file:///wt/a"]');`)
+	if got := LatestAntigravity("/wt/a"); got != "new" {
+		t.Fatalf("LatestAntigravity = %q, want new", got)
+	}
+}
+
+func TestAntigravityHistorySkipsEmptyDatabase(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := New("antigravity", "/wt/a")
+	if err != nil || len(ref.Before) != 0 {
+		t.Fatalf("New(antigravity) with empty db = %+v, %v", ref, err)
+	}
+}

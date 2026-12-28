@@ -292,6 +292,47 @@ func LatestOpenCode(cwd string) string {
 	return ""
 }
 
+// LatestAntigravity returns the newest top-level Antigravity conversation in
+// cwd, or "". Antigravity's own --continue falls back to parent/child
+// directories, so querying conversation_summaries.db for cwd directly keeps
+// revives scoped to this worktree and skips subagent rows (non_top_level = 1).
+func LatestAntigravity(cwd string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	info, err := os.Stat(db)
+	if err != nil || (info.Mode().IsRegular() && info.Size() == 0) {
+		return ""
+	}
+	in := strings.Join(antigravityURIs(cwd), ",")
+	base := `SELECT c.conversation_id AS id FROM conversation_summaries c, json_each(c.workspace_uris) j
+WHERE json_valid(c.workspace_uris) AND j.value IN (` + in + `)`
+	order := ` ORDER BY datetime(substr(c.last_modified_time, 1, 19)) DESC, c.conversation_id DESC LIMIT 1`
+	ids, err := queryIDs(db, base+` AND c.non_top_level = 0`+order)
+	if err != nil && isMissingColumn(err) {
+		ids, err = queryIDs(db, base+order)
+	}
+	if err == nil && len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
+func antigravityURIs(cwd string) []string {
+	var uris []string
+	for _, p := range cwdPaths(cwd) {
+		uris = append(uris, quote("file://"+(&url.URL{Path: p}).EscapedPath()), quote("file://"+p))
+	}
+	return uris
+}
+
+func isMissingColumn(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "no such column")
+}
+
 // CodexRolloutID extracts the thread suffix shared by a rollout and its
 // writer lock. Callers still check the full UUID and session metadata.
 func CodexRolloutID(path string) string {
@@ -367,12 +408,8 @@ func history(agent, cwd string) ([]string, error) {
 			return nil, err
 		}
 		databases = []string{filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")}
-		var uris []string
-		for _, p := range cwdPaths(cwd) {
-			uris = append(uris, quote("file://"+(&url.URL{Path: p}).EscapedPath()), quote("file://"+p))
-		}
 		query = `SELECT DISTINCT c.conversation_id AS id FROM conversation_summaries c, json_each(c.workspace_uris) j
-WHERE json_valid(c.workspace_uris) AND j.value IN (` + strings.Join(uris, ",") + ")"
+WHERE json_valid(c.workspace_uris) AND j.value IN (` + strings.Join(antigravityURIs(cwd), ",") + ")"
 	default:
 		return nil, fmt.Errorf("cannot discover %s conversations", agent)
 	}
@@ -385,8 +422,8 @@ WHERE json_valid(c.workspace_uris) AND j.value IN (` + strings.Join(uris, ",") +
 		if err != nil {
 			return nil, err
 		}
-		// An empty Codex state file has no schema or saved threads.
-		if agent == "codex" && info.Mode().IsRegular() && info.Size() == 0 {
+		// An empty state file has no schema or saved conversations yet.
+		if info.Mode().IsRegular() && info.Size() == 0 {
 			continue
 		}
 		rows, err := queryIDs(db, query)

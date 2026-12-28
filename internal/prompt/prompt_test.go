@@ -348,6 +348,42 @@ func TestFirstAntigravity(t *testing.T) {
 	if got := FirstAntigravity(home, wt3, time.Time{}); got != "Escaped path prompt" {
 		t.Fatalf("FirstAntigravity escaped = %q, want %q", got, "Escaped path prompt")
 	}
+
+	// Symlinked worktree paths and skipping subagent (non_top_level = 1) rows.
+	home2 := t.TempDir()
+	db2 := filepath.Join(home2, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	if err := os.MkdirAll(filepath.Dir(db2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realWT := filepath.Join(t.TempDir(), "real-wt")
+	if err := os.MkdirAll(realWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkWT := filepath.Join(t.TempDir(), "link-wt")
+	if err := os.Symlink(realWT, linkWT); err != nil {
+		t.Fatal(err)
+	}
+	resolvedWT, err := filepath.EvalSymlinks(realWT)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subSchema := `CREATE TABLE conversation_summaries (
+		conversation_id text PRIMARY KEY,
+		title text NOT NULL DEFAULT '',
+		preview text NOT NULL DEFAULT '',
+		last_modified_time datetime NOT NULL,
+		workspace_uris text NOT NULL,
+		non_top_level integer NOT NULL DEFAULT 0
+	);
+	INSERT INTO conversation_summaries VALUES
+		('sub', 'Subagent title', 'Subagent prompt', '2026-09-01 09:00:00+00:00', '["file://` + resolvedWT + `"]', 1),
+		('main', 'Main title', 'Main session prompt', '2026-09-01 10:00:00+00:00', '["file://` + resolvedWT + `"]', 0);`
+	if out, err := exec.Command("sqlite3", db2, subSchema).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if got := FirstAntigravity(home2, linkWT, time.Time{}); got != "Main session prompt" {
+		t.Fatalf("FirstAntigravity symlink/subagent = %q, want %q", got, "Main session prompt")
+	}
 }
 
 // TestNonClaudeAgentsIgnorePriorSessionRows: a worktree path reused by a

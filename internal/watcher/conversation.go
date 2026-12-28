@@ -49,9 +49,14 @@ func ConversationState(home, cwd string, ref conversation.Reference) State {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		id := "'" + strings.ReplaceAll(ref.ID, "'", "''") + "'"
-		rows, err := querySQLite(ctx, db, "SELECT conversation_id, CAST(strftime('%s', last_modified_time) AS INTEGER)*1000 FROM conversation_summaries WHERE conversation_id = "+id)
+		rows, err := querySQLite(ctx, db,
+			"SELECT conversation_id, CASE WHEN not_fully_idle = 1 AND killed = 0 AND CAST(strftime('%s', substr(last_modified_time, 1, 19)) AS INTEGER) > CAST(strftime('%s', 'now') AS INTEGER) - 600 THEN CAST(strftime('%s', 'now') AS INTEGER) * 1000 ELSE CAST(strftime('%s', substr(last_modified_time, 1, 19)) AS INTEGER) * 1000 END FROM conversation_summaries WHERE conversation_id = "+id)
 		if err != nil {
-			return Unknown
+			rows, err = querySQLite(ctx, db,
+				"SELECT conversation_id, CAST(strftime('%s', substr(last_modified_time, 1, 19)) AS INTEGER) * 1000 FROM conversation_summaries WHERE conversation_id = "+id)
+			if err != nil {
+				return Unknown
+			}
 		}
 		if updated, ok := rows[ref.ID]; ok {
 			if time.Since(time.UnixMilli(updated)) < 10*time.Second {
