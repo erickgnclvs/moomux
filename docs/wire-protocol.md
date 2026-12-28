@@ -292,8 +292,9 @@ split further down.
 
 ### `agents`: the agent/model/thinking table
 
-`AgentOptions`'s answer, in every snapshot. claude's and codex's models come
-from agent-usage's `models.json`, which agent-usage rewrites about hourly and
+`AgentOptions`'s answer, in every snapshot. claude's, codex's and
+antigravity's models come from agent-usage's `models.json`, which agent-usage
+rewrites about hourly and
 first writes minutes after install, so a table fetched once at connect goes
 stale under a running client. Absent (an older core, the error-only snapshot)
 means "no answer": keep the last one. A client with a form open keeps the
@@ -525,8 +526,8 @@ that can't be queried returns an error. Clients can call once in the background
 on startup and warn only when a successful response lists mismatches. An older
 core returns an unknown-method error.
 
-`AgentOptions` builds claude's and codex's `models` from agent-usage's
-`models.json`, with `"default"` first and no built-in fallback. Each model's
+`AgentOptions` builds claude's, codex's and antigravity's `models` from
+agent-usage's `models.json`, with `"default"` first and no built-in fallback. Each model's
 display name is in `model_names` and its thinking levels in `model_thinking`
 (both keyed by model ID); `thinking` is then the list for model `"default"`,
 every level any model offers. `models` is the full list. A picker leaves out

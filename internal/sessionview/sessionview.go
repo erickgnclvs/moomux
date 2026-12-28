@@ -120,10 +120,10 @@ type Snapshot struct {
 	// client can tell the user how to turn it on; empty whenever Usage is set.
 	UsageSetup string `json:"usage_setup,omitempty"`
 	// Agents is App.AgentOptions as of PollTime. It rides the stream because
-	// claude's and codex's models come from agent-usage's models.json, which
-	// changes under a running core (hourly, and first appears minutes after
-	// install). Absent (an older core, the error-only snapshot) means "no
-	// answer": keep the last one.
+	// claude's, codex's and antigravity's models come from agent-usage's
+	// models.json, which changes under a running core (hourly, and first
+	// appears minutes after install). Absent (an older core, the error-only
+	// snapshot) means "no answer": keep the last one.
 	Agents []config.AgentOption `json:"agents,omitempty"`
 	// UpdateAvailable is set when GitHub Releases has a version newer than
 	// the one this core runs; absent otherwise (up to date, a dev build, or

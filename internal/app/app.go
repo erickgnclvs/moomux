@@ -52,8 +52,9 @@ type App struct {
 	Git          *gitwt.Client
 	PR           *prstatus.Client
 	WorktreeRoot string
-	// ModelsPath is agent-usage's models.json, the source of claude's and
-	// codex's models and thinking levels (see AgentOptions). Empty means none.
+	// ModelsPath is agent-usage's models.json, the source of claude's,
+	// codex's and antigravity's models and thinking levels (see
+	// AgentOptions). Empty means none.
 	ModelsPath string
 	// models caches ModelsPath between AgentOptions calls, one per snapshot.
 	models usage.ModelsReader
@@ -165,9 +166,10 @@ func (a *App) forgetFetch(id string) {
 // front end read this same table via AgentOptions, instead of each keeping
 // its own copy that silently drifts the next time an agent is added here.
 //
-// claude and codex take their models and thinking levels from agent-usage
-// at call time (see AgentOptions), so the table lists neither for them.
-// OpenCodeOptions supplies primary agents, models and native reasoning variants by project.
+// claude, codex and antigravity take their models and thinking levels from
+// agent-usage at call time (see AgentOptions), so the table lists neither for
+// them. OpenCodeOptions supplies primary agents, models and native reasoning
+// variants by project.
 var agentOptionsTable = []config.AgentOption{
 	{Name: "claude"},
 	{Name: "codex"},
@@ -176,20 +178,14 @@ var agentOptionsTable = []config.AgentOption{
 		Models:   []string{"default"},
 		Thinking: []string{"default"},
 	},
-	{
-		// agent-usage does not yet serve agy's models, so the picker offers
-		// only "default" here while exposing agy's full --effort range. A
-		// model named elsewhere (`moomux spawn -model`) still reaches agy.
-		Name:     "antigravity",
-		Models:   []string{"default"},
-		Thinking: []string{"default", "low", "medium", "high", "xhigh", "max"},
-	},
+	{Name: "antigravity"},
 }
 
-// AgentOptions returns agentOptionsTable with claude's and codex's models
-// and thinking levels filled in from agent-usage's models.json at
-// ModelsPath. There is no built-in fallback: without agent-usage data the
-// only choice for either is "default", so the agent uses its own defaults.
+// AgentOptions returns agentOptionsTable with claude's, codex's and
+// antigravity's models and thinking levels filled in from agent-usage's
+// models.json at ModelsPath. There is no built-in fallback: without
+// agent-usage data the only choice for any of them is "default", so the agent
+// uses its own defaults.
 //
 // Thinking levels belong to a model, so each model gets its own list in
 // ModelThinking. Model "default" could be any of them, so its list (Thinking)
@@ -197,7 +193,7 @@ var agentOptionsTable = []config.AgentOption{
 func (a *App) AgentOptions() []config.AgentOption {
 	opts := slices.Clone(agentOptionsTable)
 	for i, o := range opts {
-		if o.Name != "claude" && o.Name != "codex" {
+		if o.Name != "claude" && o.Name != "codex" && o.Name != "antigravity" {
 			continue
 		}
 		models := a.models.Models(a.ModelsPath, o.Name)
