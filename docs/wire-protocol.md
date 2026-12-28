@@ -300,9 +300,9 @@ stale under a running client. Absent (an older core, the error-only snapshot)
 means "no answer": keep the last one. A client with a form open keeps the
 chosen model and thinking level by value across a new table.
 
-### `usage` and `codex_usage`: agent usage, read from agent-usage
+### `usage`, `codex_usage` and `antigravity_usage`: agent usage, read from agent-usage
 
-Optional keys: `usage` is Claude and `codex_usage` is Codex. Both are read from the `usage.json` that
+Optional keys: `usage` is Claude, `codex_usage` is Codex, and `antigravity_usage` is Antigravity. All three are read from the `usage.json` that
 [agent-usage](https://github.com/afitzgerald/agent-usage) writes every five
 minutes (`~/Library/Application Support/AgentUsage/usage.json`, or
 `$MOOMUX_USAGE_FILE`). The core only reads that file and never touches a
@@ -373,7 +373,7 @@ credential. `internal/usage` is the whole implementation.
   means the provider or agent-usage version supplied no inventory.
   A `failed` or `stale` status can carry the previous inventory.
 
-`codex_usage` uses the same shape as `usage`; it is additive and older clients ignore it. Each agent is looked up by its `agent` key. A weekly window can be the only headline window. An idle or missing quota is omitted unless local token history exists. An optional `tokens` object gives `updated_at`, `window_days`, and summed `input`, `output`, `cache_read`, and `cache_write` counts across local daily history. These are local counts, not subscription quota. Empty history is omitted.
+`codex_usage` and `antigravity_usage` use the same shape as `usage`; both are additive and older clients ignore them. Each agent is looked up by its `agent` key. A weekly window can be the only headline window. An idle or missing quota is omitted unless local token history exists. An optional `tokens` object gives `updated_at`, `window_days`, and summed `input`, `output`, `cache_read`, and `cache_write` counts across local daily history. These are local counts, not subscription quota. Empty history is omitted.
 
 Clients format `resets_at` themselves because the countdown changes every minute.
 The snapshot omits spend. The Apple clients decode this shape in
