@@ -129,3 +129,52 @@ func TestTrustWorkspaceConcurrentCallsKeepEveryEntry(t *testing.T) {
 		t.Fatalf("got %d entries, want 20", len(got))
 	}
 }
+
+func TestTrustWorkspaceHandlesBOMEmptyAndSymlink(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// UTF-8 BOM + existing setting must round-trip cleanly.
+	bom := append([]byte{0xef, 0xbb, 0xbf}, []byte(`{"model":"gemini-4-neon"}`)...)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), bom, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	realWT := filepath.Join(t.TempDir(), "real-wt")
+	if err := os.MkdirAll(realWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkWT := filepath.Join(t.TempDir(), "link-wt")
+	if err := os.Symlink(realWT, linkWT); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(realWT)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := TrustWorkspace(home, linkWT); err != nil {
+		t.Fatal(err)
+	}
+	root := read(t, home)
+	if root["model"] != "gemini-4-neon" {
+		t.Fatalf("lost model after BOM read: %v", root)
+	}
+	got, _ := root["trustedWorkspaces"].([]any)
+	if len(got) != 2 || got[0] != linkWT || got[1] != resolved {
+		t.Fatalf("trustedWorkspaces = %v, want [%s %s]", got, linkWT, resolved)
+	}
+
+	// Empty settings file must also succeed.
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrustWorkspace(home, "/wt/empty"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := read(t, home)["trustedWorkspaces"].([]any); len(got) != 1 || got[0] != "/wt/empty" {
+		t.Fatalf("empty file trustedWorkspaces = %v", got)
+	}
+}

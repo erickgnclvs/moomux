@@ -3,20 +3,20 @@
 package antigravity
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
+	"slices"
 
 	"github.com/erickgnclvs/moomux/internal/atomicfile"
 )
 
-var trustMu sync.Mutex
-
-// TrustWorkspace adds dir to ~/.gemini/antigravity-cli/settings.json's
-// trustedWorkspaces list, so `agy` boots straight into the session instead of
-// blocking on its "do you trust this folder?" prompt.
+// TrustWorkspace adds dir (and its symlink-resolved path, if distinct) to
+// ~/.gemini/antigravity-cli/settings.json's trustedWorkspaces list, so `agy`
+// boots straight into the session instead of blocking on its "Trust this
+// folder?" prompt.
 //
 // Every moomux session is a brand-new worktree path, so without this the very
 // first thing a new antigravity pane does is stop and wait — which reads to a
@@ -26,21 +26,27 @@ var trustMu sync.Mutex
 // Unknown keys round-trip through map[string]any: the file is Antigravity's,
 // and it holds the user's model choice, permissions and MCP config.
 func TrustWorkspace(home, dir string) error {
-	// Sessions are created in parallel; without this two read-modify-writes
-	// of the one settings file lose an approval.
-	trustMu.Lock()
-	defer trustMu.Unlock()
 	path := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	// Sessions can be created in parallel across goroutines and separate
+	// moomux processes; serialize read-modify-writes with a sidecar flock.
+	unlock, err := atomicfile.Lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	root := map[string]any{}
 	existing, err := os.ReadFile(path)
 	if err == nil {
-		if err := json.Unmarshal(existing, &root); err != nil {
-			return err
-		}
-		// A file holding the JSON literal null decodes to a nil map.
-		if root == nil {
-			root = map[string]any{}
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(existing, []byte{0xef, 0xbb, 0xbf}))
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &root); err != nil {
+				return err
+			}
+			// A file holding the JSON literal null decodes to a nil map.
+			if root == nil {
+				root = map[string]any{}
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -55,12 +61,26 @@ func TrustWorkspace(home, dir string) error {
 	if present && !ok {
 		return fmt.Errorf("%s: trustedWorkspaces is %T, want a list", path, raw)
 	}
-	for _, raw := range trusted {
-		if s, _ := raw.(string); s == dir {
-			return nil
-		}
+
+	want := []string{dir}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		want = append(want, real)
 	}
-	root["trustedWorkspaces"] = append(trusted, dir)
+	added := false
+	for _, p := range want {
+		if slices.ContainsFunc(trusted, func(v any) bool {
+			s, _ := v.(string)
+			return s == p
+		}) {
+			continue
+		}
+		trusted = append(trusted, p)
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	root["trustedWorkspaces"] = trusted
 
 	data, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {

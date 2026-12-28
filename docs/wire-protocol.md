@@ -2080,10 +2080,7 @@ launch-time flag for it*, then append the ticket and PR URLs. Which agents
 those are is derived from `reasoningEffortFlag`, not from a hardcoded name,
 so "codex gets a real `-c model_reasoning_effort` flag, claude and
 antigravity an `--effort` flag, everyone else (opencode) the magic word" has
-one source. (The one
-gap: agy rejects `--effort` alongside `--model`, so a named agy model drops
-the level entirely rather than falling back to the prefix — `buildAgentCmd`
-logs a warning and the new-session form says so on both rows.)
+one source.
 
 **Once the pane exists, the session is real.** Nothing after that point may
 turn a partial failure back into a failed create — a PR tag or a first prompt

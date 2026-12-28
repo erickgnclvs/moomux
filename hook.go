@@ -73,6 +73,9 @@ func bindConversationHook(agent string, input io.Reader) error {
 	identity, paths := payload.SessionID, []string{payload.CWD}
 	if agent == "antigravity" {
 		identity, paths = payload.ConversationID, payload.WorkspacePaths
+		if payload.CWD != "" {
+			paths = append(paths, payload.CWD)
+		}
 	}
 	store := &session.Store{Path: storePath}
 	return store.BindConversation(id, agent, generation, identity, paths)

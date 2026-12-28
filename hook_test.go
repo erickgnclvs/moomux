@@ -42,6 +42,29 @@ func TestBindConversationNativePayloads(t *testing.T) {
 	}
 }
 
+func TestBindConversationAntigravityAcceptsCWDFallback(t *testing.T) {
+	store := &session.Store{Path: filepath.Join(t.TempDir(), "sessions.json")}
+	s := session.Session{ID: "demo:fresh", Agent: "antigravity", WorktreePath: t.TempDir(),
+		Conversation: &conversation.Reference{Agent: "antigravity", Generation: "this-launch"}}
+	if err := store.Put(s); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MOOMUX_FRESH_STORE", store.Path)
+	t.Setenv("MOOMUX_FRESH_ID", s.ID)
+	t.Setenv("MOOMUX_FRESH_GENERATION", "this-launch")
+	data, _ := json.Marshal(map[string]any{"conversationId": "native-id", "cwd": s.WorktreePath})
+	if err := bindConversationHook("antigravity", strings.NewReader(string(data))); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.Get(s.ID)
+	if got.Conversation.ID != "native-id" {
+		t.Fatalf("cwd fallback did not bind conversation: %+v", got.Conversation)
+	}
+}
+
 // A Claude session started before the hooks were removed keeps running
 // them until it restarts: they must succeed, and leave nothing behind.
 func TestRunHookClaudeIsANoOp(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -161,10 +162,46 @@ func (a *App) boundConversationCommand(s session.Session, ref conversation.Refer
 		// A shared daemon would have another launch's environment.
 		cmd = codexNoDaemonCommand(cmd)
 	}
-	return "env MOOMUX_FRESH_EXE=" + shellQuote(exe) +
+	if ref.Agent == "antigravity" {
+		// A shared local agy server (v1.6.0+) runs hooks in its own process
+		// environment, not this launch's. Isolate when supported; older agy
+		// versions have no shared server and omit the flag.
+		if bin, err := exec.LookPath(agentCmd("antigravity")); err == nil && agySupportsNoServer(bin) {
+			cmd = agyNoServerCommand(cmd)
+		}
+	}
+	envVars := "MOOMUX_FRESH_EXE=" + shellQuote(exe) +
 		" MOOMUX_FRESH_STORE=" + shellQuote(store) +
 		" MOOMUX_FRESH_ID=" + shellQuote(s.ID) +
-		" MOOMUX_FRESH_GENERATION=" + shellQuote(ref.Generation) + " " + cmd, nil
+		" MOOMUX_FRESH_GENERATION=" + shellQuote(ref.Generation)
+	if rest, ok := strings.CutPrefix(cmd, "env "); ok {
+		return "env " + envVars + " " + rest, nil
+	}
+	return "env " + envVars + " " + cmd, nil
+}
+
+func agySupportsNoServer(bin string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "--help")
+	cmd.WaitDelay = time.Second
+	// agy uses Go's flag package, which writes --help usage to stderr.
+	help, err := cmd.CombinedOutput()
+	return err == nil && slices.Contains(strings.Fields(string(help)), "--no-server")
+}
+
+func agyNoServerCommand(cmd string) string {
+	const bin = "agy"
+	if cmd == bin || strings.HasPrefix(cmd, bin+" ") {
+		return "agy --no-server" + strings.TrimPrefix(cmd, bin)
+	}
+	if i := strings.Index(cmd, " "+bin); i >= 0 {
+		after := i + 1 + len(bin)
+		if after == len(cmd) || cmd[after] == ' ' {
+			return cmd[:after] + " --no-server" + cmd[after:]
+		}
+	}
+	return cmd
 }
 
 func (a *App) conversationCommand(s session.Session) (string, error) {
@@ -224,6 +261,10 @@ func (a *App) reviveCommand(s session.Session) string {
 	case "opencode":
 		if id := conversation.LatestOpenCode(cwd); id != "" {
 			return cmd + " --session " + shellQuote(id)
+		}
+	case "antigravity":
+		if id := conversation.LatestAntigravity(cwd); id != "" {
+			return cmd + " --conversation " + shellQuote(id)
 		}
 	}
 	return cmd

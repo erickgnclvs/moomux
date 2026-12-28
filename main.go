@@ -600,7 +600,7 @@ func parseSpawn(args []string) (spawnArgs, error) {
 	agent := fs.String("agent", "", "agent override (claude, codex, opencode, antigravity; \"agy\" is accepted as an alias)")
 	openCodeAgent := fs.String("opencode-agent", "", "OpenCode primary agent ID for the new session")
 	model := fs.String("model", "", "model override (e.g. sonnet; for OpenCode use provider/model or, on v2, provider/model#variant)")
-	thinking := fs.String("thinking", "", "thinking/reasoning level: for codex, a real -c model_reasoning_effort value (minimal, low, medium, high, xhigh); for claude, --effort (low, medium, high, xhigh, max); for antigravity, --effort (low, medium, high), which agy accepts only when no -model is given; for opencode, a phrase prepended to -prompt (e.g. think, think hard, ultrathink) — no effect there without -prompt")
+	thinking := fs.String("thinking", "", "thinking/reasoning level: for codex, a real -c model_reasoning_effort value (minimal, low, medium, high, xhigh); for claude, --effort (low, medium, high, xhigh, max); for antigravity, --effort (low, medium, high, xhigh, max); for opencode, a phrase prepended to -prompt (e.g. think, think hard, ultrathink) — no effect there without -prompt")
 	dangerous := fs.Bool("dangerous", false, "run the agent with its permission-skipping flag (claude/antigravity: --dangerously-skip-permissions, codex: --yolo)")
 	branch := fs.String("branch", "", "existing branch to check out, instead of creating a new one")
 	base := fs.String("base", "", "branch to cut the new branch from (default: the project's base branch)")
@@ -1570,23 +1570,14 @@ func buildWatcher(home string) watcher.Watcher {
 			DB:    prompt.OpenCodeDB(home),
 			Query: "SELECT directory, MAX(time_updated) FROM session GROUP BY directory",
 		},
-		// Antigravity: activity tracked in SQLite DB (~/.gemini/antigravity-cli/conversation_summaries.db).
+		// Antigravity: fallback activity tracking in SQLite DB (~/.gemini/antigravity-cli/conversation_summaries.db).
 		//
-		// No MarkerDir, so agy sessions only ever reach Working or Done —
-		// never NeedsInput. Antigravity's hooks.json has exactly five events
-		// (PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop) and
-		// none of them fires when it puts an approval prompt on screen: the
-		// prompt is raised *after* PreToolUse handlers return, and a handler
-		// can only decide whether to ask, not observe that asking happened.
-		// Nothing in conversation_summaries distinguishes it either —
-		// not_fully_idle and status read the same mid-turn as at rest.
-		//
-		// Stop would close the gap the wrong way, for the reason
-		// codexhook.EnsureHooks spells out: it fires at the end of every
-		// turn, and NeedsInput outranks Done in the watcher's max-merge, so
-		// every finished agy session would sit at needs-input until its next
-		// message. Tried and reverted twice already; left as a known gap
-		// rather than a third time.
+		// Native live state (including NeedsInput on permission, question, and
+		// auth prompts) comes from OSC 7501 via tmux pipe-pane (see
+		// internal/tmux/codex.go, enabled by AGY_CLI_OSC7501=on at launch).
+		// This SQLite watcher remains as the fallback for older agy versions
+		// (<1.4.0) and sessions started before the upgrade, where it reports
+		// Working/Done only.
 		&watcher.SQLiteWatcher{
 			DB: filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
 			// URIPaths: workspace_uris holds file:// URIs, percent-escaped;

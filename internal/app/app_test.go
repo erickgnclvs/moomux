@@ -788,7 +788,7 @@ func TestCreateSessionDangerousAppendsAgentFlag(t *testing.T) {
 		{"claude", "claude --dangerously-skip-permissions"},
 		{"codex", "codex --yolo"},
 		{"opencode", "opencode"},
-		{"antigravity", "agy --dangerously-skip-permissions"},
+		{"antigravity", "env AGY_CLI_OSC7501=on agy --dangerously-skip-permissions"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.agent, func(t *testing.T) {
@@ -961,7 +961,7 @@ func TestCreateSessionModelAppendsFlag(t *testing.T) {
 	}{
 		{"claude", "sonnet", "claude --model sonnet"},
 		{"codex", "opus", "codex --model opus"},
-		{"antigravity", "Gemini 3.8 Flash (High)", `agy --model 'Gemini 3.8 Flash (High)'`},
+		{"antigravity", "Gemini 3.8 Flash (High)", `env AGY_CLI_OSC7501=on agy --model 'Gemini 3.8 Flash (High)'`},
 		{"claude", "default", "claude"},
 		{"claude", "", "claude"},
 	}
@@ -1002,9 +1002,11 @@ func TestCreateSessionThinkingAppendsCodexFlag(t *testing.T) {
 		{"codex", "high", `codex -c 'model_reasoning_effort="high"'`},
 		{"codex", "default", "codex"},
 		{"codex", "", "codex"},
-		{"antigravity", "high", "agy --effort high"},
-		{"antigravity", "default", "agy"},
-		{"antigravity", "", "agy"},
+		{"antigravity", "high", "env AGY_CLI_OSC7501=on agy --effort high"},
+		{"antigravity", "xhigh", "env AGY_CLI_OSC7501=on agy --effort xhigh"},
+		{"antigravity", "max", "env AGY_CLI_OSC7501=on agy --effort max"},
+		{"antigravity", "default", "env AGY_CLI_OSC7501=on agy"},
+		{"antigravity", "", "env AGY_CLI_OSC7501=on agy"},
 		{"claude", "max", "claude --effort max"},
 		{"claude", "default", "claude"},
 		{"opencode", "high", "opencode"},
@@ -4565,7 +4567,7 @@ func TestAntigravityAgentSupport(t *testing.T) {
 		if s.AgentName() != "antigravity" {
 			t.Fatalf("session.AgentName() = %q, want antigravity", s.AgentName())
 		}
-		wantCmd := "agy --dangerously-skip-permissions"
+		wantCmd := "env AGY_CLI_OSC7501=on agy --dangerously-skip-permissions"
 		found := false
 		for _, c := range tm.calls {
 			if slices.Contains(c, wantCmd) {
@@ -4591,17 +4593,23 @@ func TestAntigravityAgentSupport(t *testing.T) {
 		}
 	})
 
-	t.Run("BuildAgentCmd omits effort when model is specified", func(t *testing.T) {
-		cmd := buildAgentCmd("antigravity", false, "Gemini 3.8 Flash (High)", "high", "")
-		want := `agy --model 'Gemini 3.8 Flash (High)'`
+	t.Run("BuildAgentCmd passes model and effort together", func(t *testing.T) {
+		cmd := buildAgentCmd("antigravity", false, "gemini-4-neon", "xhigh", "")
+		want := `env AGY_CLI_OSC7501=on agy --model gemini-4-neon --effort xhigh`
 		if cmd != want {
 			t.Fatalf("buildAgentCmd = %q, want %q", cmd, want)
 		}
 
 		cmd = buildAgentCmd("antigravity", true, "default", "high", "")
-		want = "agy --dangerously-skip-permissions --effort high"
+		want = "env AGY_CLI_OSC7501=on agy --dangerously-skip-permissions --effort high"
 		if cmd != want {
 			t.Fatalf("buildAgentCmd = %q, want %q", cmd, want)
+		}
+	})
+
+	t.Run("StuckPromptMarker detects Antigravity workspace trust dialog", func(t *testing.T) {
+		if got := stuckPromptMarker("Trust this folder?\nYes, I trust this folder"); got != "trust this folder?" {
+			t.Fatalf("stuckPromptMarker = %q, want %q", got, "trust this folder?")
 		}
 	})
 }
