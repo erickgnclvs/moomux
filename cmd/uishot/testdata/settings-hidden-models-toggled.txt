@@ -1,7 +1,6 @@
 === 40x20 ===
 ╭──────────────────────────────────────╮
 │                                      │
-│  claude                              │
 │     Sonnet                    [on]   │
 │   ▸ Opus                     [off]   │
 │     Fable                     [on]   │
@@ -15,17 +14,14 @@
 │     local/ember               [on]   │
 │     local/atlas               [on]   │
 │                                      │
+│                                      │
 │  ✓ Opus: hidden from model pickers   │
 │  esc back  enter toggle              │
 │                                      │
 ╰──────────────────────────────────────╯
 === 60x24 ===
-                                                            
 ╭──────────────────────────────────────────────────────────╮
 │                                                          │
-│  MODELS SHOWN IN PICKERS                                 │
-│                                                          │
-│  claude                                                  │
 │     Sonnet                                        [on]   │
 │   ▸ Opus                                         [off]   │
 │     Fable                                         [on]   │
@@ -39,18 +35,18 @@
 │     local/ember                                   [on]   │
 │     local/atlas                                   [on]   │
 │                                                          │
+│  antigravity                                             │
+│     Gemini Neon                                   [on]   │
+│     Gemini Carbon                                 [on]   │
+│     Orchestrator (Neon)                           [on]   │
+│                                                          │
 │  ✓ Opus: hidden from model pickers                       │
 │  ↑↓ select  enter/←→ show or hide  esc back              │
 │                                                          │
 ╰──────────────────────────────────────────────────────────╯
-                                                            
 === 72x24 ===
-                                                                        
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                      │
-│  MODELS SHOWN IN PICKERS                                             │
-│                                                                      │
-│  claude                                                              │
 │     Sonnet                                                    [on]   │
 │   ▸ Opus                                                     [off]   │
 │     Fable                                                     [on]   │
@@ -64,15 +60,16 @@
 │     local/ember                                               [on]   │
 │     local/atlas                                               [on]   │
 │                                                                      │
+│  antigravity                                                         │
+│     Gemini Neon                                               [on]   │
+│     Gemini Carbon                                             [on]   │
+│     Orchestrator (Neon)                                       [on]   │
+│                                                                      │
 │  ✓ Opus: hidden from model pickers                                   │
 │  ↑↓ select  enter/←→ show or hide  esc back                          │
 │                                                                      │
 ╰──────────────────────────────────────────────────────────────────────╯
-                                                                        
 === 100x32 ===
-                                                                                                    
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
            ╭────────────────────────────────────────────────────────────────────────────╮           
@@ -93,12 +90,15 @@
            │     local/ember                                                     [on]   │           
            │     local/atlas                                                     [on]   │           
            │                                                                            │           
+           │  antigravity                                                               │           
+           │     Gemini Neon                                                     [on]   │           
+           │     Gemini Carbon                                                   [on]   │           
+           │     Orchestrator (Neon)                                             [on]   │           
+           │                                                                            │           
            │  ✓ Opus: hidden from model pickers                                         │           
            │  ↑↓ select  enter/←→ show or hide  esc back                                │           
            │                                                                            │           
            ╰────────────────────────────────────────────────────────────────────────────╯           
-                                                                                                    
-                                                                                                    
                                                                                                     
                                                                                                     
                                                                                                     

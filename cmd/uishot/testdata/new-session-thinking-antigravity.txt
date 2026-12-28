@@ -23,7 +23,7 @@
 ╭──────────────────────────────────────────────────────────╮
 │                                                          │
 │                                                          │
-│  thinking:  [default]  low  medium  high  xhigh  max     │
+│  thinking:  [default]  low  medium  high  xhigh          │
 │                                                          │
 │  > session name (optional)                               │
 │                                                          │
@@ -37,7 +37,7 @@
 │                                                          │
 │  agent:  claude  codex  opencode  [antigravity]          │
 │                                                          │
-│  model:  [default]                                       │
+│  model:  ‹ [default] ›                                   │
 │                                                          │
 │                                                          │
 │  optional — agy --effort level; "default" omits it       │
@@ -48,7 +48,7 @@
 ╭──────────────────────────────────────────────────────────────────────╮
 │                                                                      │
 │                                                                      │
-│  thinking:  [default]  low  medium  high  xhigh  max                 │
+│  thinking:  [default]  low  medium  high  xhigh                      │
 │                                                                      │
 │  > session name (optional)                                           │
 │                                                                      │
@@ -62,7 +62,7 @@
 │                                                                      │
 │  agent:  claude  codex  opencode  [antigravity]                      │
 │                                                                      │
-│  model:  [default]                                                   │
+│  model:  [default]  Gemini Neon  Gemini Carbon  Orchestrator (Neon)  │
 │                                                                      │
 │                                                                      │
 │  optional — agy --effort level; "default" omits it                   │
@@ -78,7 +78,7 @@
            │  >                                                                         │           
            │  >                                                                         │           
            │                                                                            │           
-           │  thinking:  [default]  low  medium  high  xhigh  max                       │           
+           │  thinking:  [default]  low  medium  high  xhigh                            │           
            │                                                                            │           
            │  > session name (optional)                                                 │           
            │                                                                            │           
@@ -92,7 +92,7 @@
            │                                                                            │           
            │  agent:  claude  codex  opencode  [antigravity]                            │           
            │                                                                            │           
-           │  model:  [default]                                                         │           
+           │  model:  [default]  Gemini Neon  Gemini Carbon  Orchestrator (Neon)        │           
            │                                                                            │           
            │  open in background:  [off]                                                │           
            │                                                                            │           

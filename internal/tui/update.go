@@ -121,6 +121,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.views = msg.Snap.Views
 			m.usage = msg.Snap.Usage
 			m.codexUsage = msg.Snap.CodexUsage
+			m.antigravityUsage = msg.Snap.AntigravityUsage
 			m.usageSetup = msg.Snap.UsageSetup
 			if u := msg.Snap.UpdateAvailable; u != nil {
 				m.UpdateVersion = u.Latest
@@ -698,7 +699,7 @@ func (m *Model) openNewSessionForm() tea.Cmd {
 		m.failedCreates = m.failedCreates[1:]
 		m.setNewForm(failed.Form)
 		m.newFormErr = failed.Err.Error()
-		return m.loadOpenCodeOptions()
+		return m.loadOrPrefetchOpenCodeOptions()
 	}
 	draft := m.loadNewSessionDraft()
 	if slices.Contains(m.creating, draft) {
@@ -719,7 +720,7 @@ func (m *Model) openNewSessionForm() tea.Cmd {
 		f.focus = newFormProjFocus
 	}
 	m.setNewForm(f)
-	return m.loadOpenCodeOptions()
+	return m.loadOrPrefetchOpenCodeOptions()
 }
 
 // newFormState is everything the new-session form holds, so a submitted form
@@ -1543,11 +1544,22 @@ func (m *Model) openCodeProjectAt(index int) openCodeProject {
 }
 
 func (m *Model) prefetchOpenCodeOptions() tea.Cmd {
-	if m.lastVisibleAgent() != "opencode" {
+	return m.prefetchOpenCodeOptionsFor(m.activeProj)
+}
+
+func (m *Model) prefetchOpenCodeOptionsFor(projIdx int) tea.Cmd {
+	if !slices.Contains(m.pickerAgents(""), "opencode") {
 		return nil
 	}
-	_, _, cmd := m.discoverOpenCodeOptions(m.openCodeProjectAt(m.activeProj))
+	_, _, cmd := m.discoverOpenCodeOptions(m.openCodeProjectAt(projIdx))
 	return cmd
+}
+
+func (m *Model) loadOrPrefetchOpenCodeOptions() tea.Cmd {
+	if m.agentNames()[m.newFormAgentIdx] == "opencode" {
+		return m.loadOpenCodeOptions()
+	}
+	return m.prefetchOpenCodeOptionsFor(m.newFormProjIdx)
 }
 
 // A form can join prefetch or use its result immediately. Once a form has
@@ -1637,8 +1649,8 @@ func (m *Model) updateNewForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.openCodeCatalog = openCodeCatalog{}
 				if m.agentNames()[m.newFormAgentIdx] == "opencode" {
 					m.newFormModelIdx, m.newFormExtraModel, m.newFormThinkingIdx = 0, "", 0
-					return m, m.loadOpenCodeOptions()
 				}
+				return m, m.loadOrPrefetchOpenCodeOptions()
 			}
 			return m, nil
 		}

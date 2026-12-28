@@ -114,16 +114,17 @@ type Snapshot struct {
 	// Usage is Claude quota usage from agent-usage's usage.json, absent when
 	// there is nothing to draw (no file, no quota, or idle). See
 	// internal/usage.
-	Usage      *usage.Usage `json:"usage,omitempty"`
-	CodexUsage *usage.Usage `json:"codex_usage,omitempty"`
+	Usage            *usage.Usage `json:"usage,omitempty"`
+	CodexUsage       *usage.Usage `json:"codex_usage,omitempty"`
+	AntigravityUsage *usage.Usage `json:"antigravity_usage,omitempty"`
 	// UsageSetup says why Usage is omitted (usage.NotInstalled et al.), so a
 	// client can tell the user how to turn it on; empty whenever Usage is set.
 	UsageSetup string `json:"usage_setup,omitempty"`
 	// Agents is App.AgentOptions as of PollTime. It rides the stream because
-	// claude's and codex's models come from agent-usage's models.json, which
-	// changes under a running core (hourly, and first appears minutes after
-	// install). Absent (an older core, the error-only snapshot) means "no
-	// answer": keep the last one.
+	// claude's, codex's and antigravity's models come from agent-usage's
+	// models.json, which changes under a running core (hourly, and first
+	// appears minutes after install). Absent (an older core, the error-only
+	// snapshot) means "no answer": keep the last one.
 	Agents []config.AgentOption `json:"agents,omitempty"`
 	// UpdateAvailable is set when GitHub Releases has a version newer than
 	// the one this core runs; absent otherwise (up to date, a dev build, or
@@ -661,11 +662,12 @@ func (w *Watcher) build() (Snapshot, map[string]watcher.State) {
 	}
 
 	now := time.Now()
-	var u, codex *usage.Usage
+	var u, codex, antigravity *usage.Usage
 	var setup string
 	if w.Usage != nil {
 		u, setup = w.Usage.Read(now)
 		codex, _ = w.Usage.ReadAgent(now, "codex")
+		antigravity, _ = w.Usage.ReadAgent(now, "antigravity")
 	}
 	var agents []config.AgentOption
 	if w.Agents != nil {
@@ -679,19 +681,20 @@ func (w *Watcher) build() (Snapshot, map[string]watcher.State) {
 		}
 	}
 	snap := Snapshot{
-		UpdateAvailable: upd,
-		WhatsNew:        w.WhatsNew,
-		Usage:           u,
-		CodexUsage:      codex,
-		UsageSetup:      setup,
-		Agents:          agents,
-		Sessions:        ordered,
-		Views:           views,
-		Rows:            rows,
-		FolderRows:      BuildFolderRows(ordered, folders, projects),
-		Cfg:             &cfg,
-		PollTime:        now,
-		Err:             w.lastErr,
+		UpdateAvailable:  upd,
+		WhatsNew:         w.WhatsNew,
+		Usage:            u,
+		CodexUsage:       codex,
+		AntigravityUsage: antigravity,
+		UsageSetup:       setup,
+		Agents:           agents,
+		Sessions:         ordered,
+		Views:            views,
+		Rows:             rows,
+		FolderRows:       BuildFolderRows(ordered, folders, projects),
+		Cfg:              &cfg,
+		PollTime:         now,
+		Err:              w.lastErr,
 	}
 	return snap, changedTitles
 }

@@ -185,7 +185,7 @@ func agentUsageLog() string {
 }
 
 func usageStatus(m *Model) usageHelp {
-	if m.usage != nil || m.codexUsage != nil {
+	if m.usage != nil || m.codexUsage != nil || m.antigravityUsage != nil {
 		return usageHelp{value: "showing"}
 	}
 	switch m.usageSetup {
@@ -198,7 +198,7 @@ func usageStatus(m *Model) usageHelp {
 	case usage.Unsupported:
 		return usageHelp{"version mismatch", "Update moomux and agent-usage; their versions don't match."}
 	case usage.NoClaude:
-		return usageHelp{"no agent login", "Sign in to Claude Code or Codex on this machine, then wait ~5 minutes."}
+		return usageHelp{"no agent login", "Sign in to Claude Code, Codex or Antigravity on this machine, then wait ~5 minutes."}
 	}
 	// A core too old to say why.
 	return usageHelp{value: "not available"}

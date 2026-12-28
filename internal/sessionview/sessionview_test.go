@@ -17,6 +17,7 @@ import (
 	"github.com/erickgnclvs/moomux/internal/conversation"
 	"github.com/erickgnclvs/moomux/internal/prstatus"
 	"github.com/erickgnclvs/moomux/internal/session"
+	"github.com/erickgnclvs/moomux/internal/usage"
 	"github.com/erickgnclvs/moomux/internal/watcher"
 )
 
@@ -1034,6 +1035,40 @@ func TestAgentsRideTheSnapshot(t *testing.T) {
 	snap, _ = w.build()
 	if got := snap.Agents[0].Models; !slices.Equal(got, models) {
 		t.Fatalf("after models.json changed: Agents[0].Models = %v, want %v", got, models)
+	}
+}
+
+func TestAntigravityUsageRidesTheSnapshot(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "usage.json")
+	now := time.Now().UTC().Format(time.RFC3339)
+	body := `{"schema":3,"generatedAt":"` + now + `","agents":[
+	  {"agent":"claude","quota":{"status":"ok","windows":[{"kind":"weekly_all","percentUsed":20}]}},
+	  {"agent":"codex","quota":{"status":"ok","windows":[{"kind":"weekly_all","percentUsed":62}]}},
+	  {"agent":"antigravity","quota":{"status":"ok","windows":[{"kind":"session","percentUsed":45},{"kind":"weekly_all","percentUsed":11}]}}]}`
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := newWatcher(&fakeCore{})
+	w.Usage = &usage.Reader{Path: p}
+	snap, _ := w.build()
+	if snap.Usage == nil || snap.CodexUsage == nil || snap.AntigravityUsage == nil {
+		t.Fatalf("usage = %v, codex = %v, antigravity = %v", snap.Usage, snap.CodexUsage, snap.AntigravityUsage)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"usage", "codex_usage", "antigravity_usage"} {
+		if _, ok := wire[key]; !ok {
+			t.Errorf("snapshot JSON missing key %q", key)
+		}
+	}
+	if got := snap.AntigravityUsage.Windows; len(got) != 2 || got[0].Percent != 45 || got[1].Percent != 11 {
+		t.Fatalf("AntigravityUsage.Windows = %+v", got)
 	}
 }
 

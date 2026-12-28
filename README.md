@@ -76,7 +76,7 @@ be on `$PATH`, but only for the agents you use.
 [Ubuntu and Windows setup](docs/linux-windows.md) for installation, upgrades,
 the optional background service, and a feature matrix.
 
-**Agent usage**: Homebrew installs [agent-usage](https://github.com/afitzgerald/agent-usage) with moomux, and moomux starts its service on first run. It supplies Claude and Codex usage and the Claude and Codex models and thinking levels in the new-session form; without it, the only choice for either is `default`. See [Agent usage](#agent-usage). With any other install method, install it yourself:
+**Agent usage**: Homebrew installs [agent-usage](https://github.com/afitzgerald/agent-usage) with moomux, and moomux starts its service on first run. It supplies Claude and Codex usage and the Claude, Codex and Antigravity models and thinking levels in the new-session form; without it, the only choice for each is `default`. See [Agent usage](#agent-usage). With any other install method, install it yourself:
 
 ```bash
 brew install afitzgerald/agent-usage/agent-usage

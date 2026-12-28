@@ -254,6 +254,27 @@ func TestCodexUsage(t *testing.T) {
 	}
 }
 
+func TestAntigravityUsage(t *testing.T) {
+	m := usageModel(&usage.Usage{Status: "ok", Windows: []usage.Window{{Name: "Week", Percent: 20, Headline: true}}}, 120)
+	m.codexUsage = &usage.Usage{Status: "ok", Windows: []usage.Window{{Name: "Week", Percent: 62, Headline: true}}}
+	m.antigravityUsage = &usage.Usage{Status: "ok", Windows: []usage.Window{{Name: "5h", Percent: 45, Headline: true}, {Name: "Week", Kind: "weekly_all", Percent: 11, Headline: true}}}
+	got := plainUsage(m)
+	if got[0] != "Claude Week 20%  │  Codex Week 62%  │  Antigravity 5h 45%  Week 11%" {
+		t.Fatalf("usage[0] = %q", got[0])
+	}
+	last := got[len(got)-1]
+	if last != "Claude 7d20% Codex 7d62% Antigravity 5h45% 7d11%" {
+		t.Fatalf("minimal usage = %q", last)
+	}
+
+	// Antigravity alone still names itself instead of looking like Claude.
+	only := usageModel(nil, 100)
+	only.antigravityUsage = m.antigravityUsage
+	if got := plainUsage(only); got[0] != "Antigravity 5h 45%  Week 11%" {
+		t.Fatalf("antigravity only = %q", got[0])
+	}
+}
+
 func TestUsageLimitResets(t *testing.T) {
 	u := &usage.Usage{
 		Status:      "ok",

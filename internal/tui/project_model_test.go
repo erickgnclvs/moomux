@@ -182,3 +182,36 @@ func TestOpenCodeShowsNativeEffort(t *testing.T) {
 		t.Fatalf("request = %+v", req)
 	}
 }
+
+func TestOpenCodePrefetchesWhenAnotherAgentIsSelected(t *testing.T) {
+	cfg := &config.Config{LastAgent: "claude", Projects: map[string]config.Project{"demo": {Repo: "/demo"}}}
+	m := New(cfg, &fakeBackend{}, testAgentOptions, make(chan sessionview.Snapshot), func() {})
+	cmds := m.Init()().(tea.BatchMsg)
+	if len(cmds) != 4 || cmds[2] == nil {
+		t.Fatalf("Init scheduled %d commands, want OpenCode prefetch even when LastAgent=claude", len(cmds))
+	}
+	m.Update(cmds[2]())
+	if cmd := m.openNewSessionForm(); cmd != nil {
+		t.Fatal("opening form with cached OpenCode options should not re-fetch")
+	}
+	// Switching to opencode should show prefetched models immediately without starting a new lookup.
+	m.newFormFocus = newFormAgentFocus
+	if _, cmd := press(m, tea.KeyRight); cmd != nil { // claude -> codex
+		t.Fatalf("switching to codex returned cmd %v", cmd)
+	}
+	if _, cmd := press(m, tea.KeyRight); cmd != nil { // codex -> opencode
+		t.Fatal("switching to opencode should reuse prefetched discovery")
+	}
+	m.newFormFocus = newFormModelFocus
+	press(m, tea.KeyRight)
+	if _, got := m.newFormAgentModel(); got != "demo/test" {
+		t.Fatalf("model = %q, want demo/test from prefetch", got)
+	}
+
+	// Hidden opencode should not prefetch.
+	cfgHidden := &config.Config{LastAgent: "claude", ExcludedAgents: []string{"opencode"}, Projects: map[string]config.Project{"demo": {Repo: "/demo"}}}
+	mh := New(cfgHidden, &fakeBackend{}, testAgentOptions, make(chan sessionview.Snapshot), func() {})
+	if cmd := mh.prefetchOpenCodeOptions(); cmd != nil {
+		t.Fatal("prefetchOpenCodeOptions should skip excluded opencode")
+	}
+}

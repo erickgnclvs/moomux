@@ -4660,12 +4660,12 @@ func TestModelFlagQuotesForTheShell(t *testing.T) {
 }
 
 // TestAgentOptionsWithoutAgentUsage pins that there is no built-in model or
-// thinking list: with no agent-usage data, claude and codex offer only
-// "default" for both.
+// thinking list: with no agent-usage data, claude, codex and antigravity offer
+// only "default" for both.
 func TestAgentOptionsWithoutAgentUsage(t *testing.T) {
 	a := &App{ModelsPath: filepath.Join(t.TempDir(), "missing.json")}
 	for _, o := range a.AgentOptions() {
-		if o.Name != "claude" && o.Name != "codex" {
+		if o.Name != "claude" && o.Name != "codex" && o.Name != "antigravity" {
 			continue
 		}
 		if !slices.Equal(o.Models, []string{"default"}) || !slices.Equal(o.Thinking, []string{"default"}) {
@@ -4678,27 +4678,51 @@ func TestAgentOptionsWithoutAgentUsage(t *testing.T) {
 // and that model "default" offers every level, still lowest first.
 func TestAgentOptionsThinkingPerModel(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "models.json")
-	body := `{"schema":1,"agents":[{"agent":"codex","models":[
-	  {"id":"a","thinkingLevels":["low","high"]},
-	  {"id":"b","thinkingLevels":["minimal","low","medium","high"]},
-	  {"id":"c"}]}]}`
+	body := `{"schema":1,"agents":[
+	  {"agent":"codex","models":[
+	    {"id":"a","thinkingLevels":["low","high"]},
+	    {"id":"b","thinkingLevels":["minimal","low","medium","high"]},
+	    {"id":"c"}]},
+	  {"agent":"antigravity","models":[
+	    {"id":"gemini-4-neon","name":"Gemini Neon","thinkingLevels":["low","medium","high","xhigh"]},
+	    {"id":"gemini-4-carbon","name":"Gemini Carbon","thinkingLevels":["low","medium","high"]},
+	    {"id":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]}]}`
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a := &App{ModelsPath: p}
-	i := slices.IndexFunc(a.AgentOptions(), func(o config.AgentOption) bool { return o.Name == "codex" })
-	o := a.AgentOptions()[i]
+	opts := a.AgentOptions()
+	i := slices.IndexFunc(opts, func(o config.AgentOption) bool { return o.Name == "codex" })
+	o := opts[i]
 	if want := []string{"default", "a", "b", "c"}; !slices.Equal(o.Models, want) {
-		t.Errorf("Models = %v, want %v", o.Models, want)
+		t.Errorf("codex Models = %v, want %v", o.Models, want)
 	}
 	if want := []string{"default", "minimal", "low", "medium", "high"}; !slices.Equal(o.Thinking, want) {
-		t.Errorf("Thinking = %v, want %v", o.Thinking, want)
+		t.Errorf("codex Thinking = %v, want %v", o.Thinking, want)
 	}
 	if got := o.ModelThinking["a"]; !slices.Equal(got, []string{"default", "low", "high"}) {
-		t.Errorf("ModelThinking[a] = %v", got)
+		t.Errorf("codex ModelThinking[a] = %v", got)
 	}
 	if got := o.ModelThinking["c"]; !slices.Equal(got, []string{"default"}) {
-		t.Errorf("ModelThinking[c] = %v, want [default]", got)
+		t.Errorf("codex ModelThinking[c] = %v, want [default]", got)
+	}
+
+	j := slices.IndexFunc(opts, func(o config.AgentOption) bool { return o.Name == "antigravity" })
+	ag := opts[j]
+	if want := []string{"default", "gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon"}; !slices.Equal(ag.Models, want) {
+		t.Errorf("antigravity Models = %v, want %v", ag.Models, want)
+	}
+	if want := []string{"default", "low", "medium", "high", "xhigh"}; !slices.Equal(ag.Thinking, want) {
+		t.Errorf("antigravity Thinking = %v, want %v", ag.Thinking, want)
+	}
+	if got := ag.ModelNames["gemini-4-neon"]; got != "Gemini Neon" {
+		t.Errorf("antigravity ModelNames[gemini-4-neon] = %q, want %q", got, "Gemini Neon")
+	}
+	if got := ag.ModelThinking["gemini-4-carbon"]; !slices.Equal(got, []string{"default", "low", "medium", "high"}) {
+		t.Errorf("antigravity ModelThinking[gemini-4-carbon] = %v", got)
+	}
+	if got := ag.ModelThinking["gemini-pro-orchestrator-neon"]; !slices.Equal(got, []string{"default"}) {
+		t.Errorf("antigravity ModelThinking[gemini-pro-orchestrator-neon] = %v, want [default]", got)
 	}
 }
 

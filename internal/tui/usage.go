@@ -91,29 +91,56 @@ func (m *Model) agentUsageCandidates(u *usage.Usage, agent string) []string {
 }
 
 // usageCandidates is the usage line, most detailed first. Claude alone is
-// agentUsageCandidates as-is; with Codex too, each agent is named, which
-// does "used"'s job, and the agents close ranks before the line falls back
-// to bare headline numbers. Local token totals are served but not drawn.
+// agentUsageCandidates as-is; with Codex or Antigravity too, each agent is
+// named, which does "used"'s job, and the agents close ranks before the line
+// falls back to bare headline numbers. Local token totals are served but not
+// drawn.
 func (m *Model) usageCandidates() []string {
-	a := m.agentUsageCandidates(m.usage, "claude")
-	b := m.agentUsageCandidates(m.codexUsage, "codex")
-	claudeResets, codexResets := resetSummary(m.usage), resetSummary(m.codexUsage)
-	var result []string
-	if claudeResets != "" || codexResets != "" {
-		if a == nil && claudeResets != "" && b == nil && codexResets == "" {
-			return []string{"Claude " + claudeResets}
-		}
-		result = m.combineUsageCandidates(withResetSummary(a, claudeResets), withResetSummary(b, codexResets))
+	type usageAgent struct {
+		name       string
+		u          *usage.Usage
+		candidates []string
+		resets     string
 	}
-	result = append(result, m.combineUsageCandidates(a, b)...)
-	if b == nil {
-		return result
+	agents := []usageAgent{
+		{name: "Claude", u: m.usage, candidates: m.agentUsageCandidates(m.usage, "claude"), resets: resetSummary(m.usage)},
+		{name: "Codex", u: m.codexUsage, candidates: m.agentUsageCandidates(m.codexUsage, "codex"), resets: resetSummary(m.codexUsage)},
+		{name: "Antigravity", u: m.antigravityUsage, candidates: m.agentUsageCandidates(m.antigravityUsage, "antigravity"), resets: resetSummary(m.antigravityUsage)},
+	}
+	others := agents[1].candidates != nil || agents[1].resets != "" || agents[2].candidates != nil || agents[2].resets != ""
+	var result []string
+	hasResets := false
+	for _, ag := range agents {
+		if ag.resets != "" {
+			hasResets = true
+			break
+		}
+	}
+	if !others {
+		a, claudeResets := agents[0].candidates, agents[0].resets
+		if hasResets {
+			if a == nil {
+				return []string{"Claude " + claudeResets}
+			}
+			result = withResetSummary(a, claudeResets)
+		}
+		return append(result, a...)
 	}
 
-	agents := []struct {
-		name string
-		u    *usage.Usage
-	}{{"Claude", m.usage}, {"Codex", m.codexUsage}}
+	var withResets, plain []usageEntry
+	for _, ag := range agents {
+		if ag.candidates != nil || ag.resets != "" {
+			withResets = append(withResets, usageEntry{name: ag.name, u: ag.u, c: withResetSummary(ag.candidates, ag.resets)})
+		}
+		if ag.candidates != nil {
+			plain = append(plain, usageEntry{name: ag.name, u: ag.u, c: ag.candidates})
+		}
+	}
+	if hasResets {
+		result = combineUsageCandidates(withResets)
+	}
+	result = append(result, combineUsageCandidates(plain)...)
+
 	var minimal []string
 	for _, ag := range agents {
 		if ag.u == nil {
@@ -145,15 +172,19 @@ func (m *Model) usageCandidates() []string {
 	return result
 }
 
-func (m *Model) combineUsageCandidates(a, b []string) []string {
-	if b == nil {
-		return a
+type usageEntry struct {
+	name string
+	u    *usage.Usage
+	c    []string
+}
+
+func combineUsageCandidates(agents []usageEntry) []string {
+	if len(agents) == 0 {
+		return nil
 	}
-	agents := []struct {
-		name string
-		u    *usage.Usage
-		c    []string
-	}{{"Claude", m.usage, a}, {"Codex", m.codexUsage, b}}
+	if len(agents) == 1 && agents[0].name == "Claude" {
+		return agents[0].c
+	}
 	var result []string
 	for i := 1; i <= 2; i++ {
 		var parts []string

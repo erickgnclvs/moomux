@@ -6,5 +6,9 @@
   {"agent":"codex","models":[
     {"id":"gpt-5.6-sol","name":"Sol","thinkingLevels":["minimal","low","medium","high","xhigh"]},
     {"id":"gpt-5.6-terra","name":"Terra","thinkingLevels":["low","medium","high"]},
-    {"id":"gpt-5.6-luna","name":"Luna"}]}
+    {"id":"gpt-5.6-luna","name":"Luna"}]},
+  {"agent":"antigravity","models":[
+    {"id":"gemini-4-neon","name":"Gemini Neon","thinkingLevels":["low","medium","high","xhigh"]},
+    {"id":"gemini-4-carbon","name":"Gemini Carbon","thinkingLevels":["low","medium","high"]},
+    {"id":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]}
 ]}

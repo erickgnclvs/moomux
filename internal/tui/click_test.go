@@ -38,7 +38,17 @@ var testAgentOptions = []config.AgentOption{
 			"gpt-5.6-luna":  {"default"},
 		}},
 	{Name: "opencode", Models: []string{"default"}, Thinking: []string{"default"}},
-	{Name: "antigravity", Models: []string{"default"}, Thinking: []string{"default", "low", "medium", "high", "xhigh", "max"}},
+	{Name: "antigravity", Models: []string{"default", "gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon"}, Thinking: []string{"default", "low", "medium", "high", "xhigh"},
+		ModelNames: map[string]string{
+			"gemini-4-neon":                "Gemini Neon",
+			"gemini-4-carbon":              "Gemini Carbon",
+			"gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
+		},
+		ModelThinking: map[string][]string{
+			"gemini-4-neon":                {"default", "low", "medium", "high", "xhigh"},
+			"gemini-4-carbon":              {"default", "low", "medium", "high"},
+			"gemini-pro-orchestrator-neon": {"default"},
+		}},
 }
 
 type fakeBackend struct {
