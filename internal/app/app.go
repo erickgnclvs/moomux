@@ -1431,6 +1431,7 @@ var stuckPromptMarkers = []string{
 	"password:",
 	"verification code",
 	"do you trust the files",
+	"do you trust the contents of this project",
 	"trust this folder?",
 }
 
@@ -1577,6 +1578,77 @@ func (a *App) waitForCodexComposer(tmuxSession string) error {
 	}
 }
 
+// antigravityComposerReady reports whether pane contains Antigravity's
+// bordered input box (a horizontal rule, a `>` prompt line, and a closing
+// horizontal rule). Checking the bordered box rather than bare `>` avoids
+// mistaking `agy`'s trust chooser (`> Yes, I trust this folder`) or a shell
+// prompt for the ready chat composer.
+func antigravityComposerReady(pane string) bool {
+	isRule := func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		count := 0
+		for _, r := range trimmed {
+			if r != '─' {
+				return false
+			}
+			count++
+		}
+		return count >= 10
+	}
+	lines := strings.Split(pane, "\n")
+	for i := 0; i+2 < len(lines); i++ {
+		if !isRule(lines[i]) {
+			continue
+		}
+		if !strings.HasPrefix(strings.TrimSpace(lines[i+1]), ">") {
+			continue
+		}
+		for j := i + 2; j < len(lines); j++ {
+			if isRule(lines[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// waitForAntigravityComposer waits for Antigravity's bordered composer, not
+// just a stable screen. `agy` enables bracketed paste on startup while still
+// signing in or showing its workspace trust dialog, so the paste flag alone
+// can send the first prompt into startup input handling or dismiss the trust
+// chooser with Enter.
+func (a *App) waitForAntigravityComposer(tmuxSession string) error {
+	deadline := time.Now().Add(paneReadyTimeout)
+	last, stable := "", 0
+	for {
+		cur, err := a.Tmux.CapturePane(tmuxSession)
+		ready := false
+		if err == nil {
+			if marker := stuckPromptMarker(cur); marker != "" {
+				return fmt.Errorf("pane is showing an interactive prompt (%q), not the agent — refusing to type the prompt into it", marker)
+			}
+			ready = antigravityComposerReady(cur)
+		}
+		if ready {
+			on, flagErr := a.Tmux.BracketedPaste(tmuxSession)
+			ready = flagErr == nil && on
+		}
+		if ready && cur == last {
+			stable++
+		} else {
+			stable = 0
+		}
+		if stable >= paneStableChecks {
+			return nil
+		}
+		last = cur
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for Antigravity's chat input; first prompt was not sent")
+		}
+		time.Sleep(paneStablePoll)
+	}
+}
+
 // openCodeDraft reads the last bordered block, which is the composer once
 // its agent/model row has rendered. The draft is between the two padding
 // rows above that row. Earlier blocks can contain submitted messages.
@@ -1680,6 +1752,10 @@ func (a *App) StartFirstPrompt(tmuxSession, prompt string, autoSubmit bool) erro
 		return a.startOpenCodeFirstPrompt(tmuxSession, prompt, autoSubmit)
 	case "codex":
 		if err := a.waitForCodexComposer(tmuxSession); err != nil {
+			return err
+		}
+	case "antigravity":
+		if err := a.waitForAntigravityComposer(tmuxSession); err != nil {
 			return err
 		}
 	default:
