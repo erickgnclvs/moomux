@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -209,4 +210,57 @@ func rootTerminalState(record, agent string) watcher.State {
 	default:
 		return watcher.Unknown
 	}
+}
+
+// CodexInput describes the marked pane at one instant. The foreground
+// command distinguishes quitting a trust dialog from reaching chat.
+type CodexInput struct {
+	Pane, Screen   string
+	Running, Paste bool
+	X, Y           int
+}
+
+func (c *Client) CaptureCodexInput(session string) (CodexInput, error) {
+	out, err := c.runAgentPane(session, "display-message", "-p", "-t", agentTarget,
+		"#{pane_id} #{pane_current_command} #{bracket_paste_flag} #{cursor_x} #{?cursor_flag,#{cursor_y},-1} #{pane_in_mode}", ";",
+		"capture-pane", "-p", "-t", agentTarget)
+	if err != nil {
+		return CodexInput{}, err
+	}
+	meta, screen, ok := strings.Cut(out, "\n")
+	fields := strings.Fields(meta)
+	if !ok || len(fields) != 6 || !validPaneID(fields[0]) {
+		return CodexInput{}, fmt.Errorf("invalid Codex pane metadata")
+	}
+	x, xerr := strconv.Atoi(fields[3])
+	y, yerr := strconv.Atoi(fields[4])
+	if xerr != nil || yerr != nil {
+		return CodexInput{}, fmt.Errorf("invalid Codex cursor")
+	}
+	cmd := filepath.Base(fields[1])
+	return CodexInput{
+		Pane: fields[0], Screen: screen, X: x, Y: y,
+		Running: agentNamed(cmd) == "codex" || cmd == "node" || cmd == "bun",
+		Paste:   fields[2] == "1" && fields[5] == "0",
+	}, nil
+}
+
+// Check again after staging the buffer. Direct both writes to the verified
+// pane ID so a focus change or a recreated session can't redirect input.
+func (c *Client) PasteCodex(session, text string, input CodexInput) error {
+	return c.pasteText(text, func(buffer string) error {
+		if now, err := c.CaptureCodexInput(session); err != nil || now != input {
+			return fmt.Errorf("the Codex pane changed before paste")
+		}
+		_, err := c.Runner.Run("paste-buffer", "-p", "-d", "-t", input.Pane, "-b", buffer)
+		return err
+	})
+}
+
+func (c *Client) PressCodexEnter(input CodexInput) error {
+	if !validPaneID(input.Pane) {
+		return fmt.Errorf("invalid Codex pane")
+	}
+	_, err := c.Runner.Run("send-keys", "-t", input.Pane, "Enter")
+	return err
 }

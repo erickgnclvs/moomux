@@ -2,8 +2,10 @@ package chat
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -125,39 +127,52 @@ func codexComposer(lines []string, cursorY int, blank bool) (start, end int) {
 	return start, end
 }
 
+// CodexInputBox returns the history and the rows of the active composer.
 // Codex shades its input box when the terminal supplies a background
 // color. A plain capture then has blank rows in place of horizontal rules.
 // Locate the box around the live cursor so neither a draft nor a suggestion
 // can serve as evidence, even if the answer above it contains rules.
-func codexComposerHistory(screen string, cursorY int) []string {
+func CodexInputBox(screen string, cursorY int) (history, input []string) {
+	return codexInputBox(screen, cursorY, false)
+}
+
+func codexInputBox(screen string, cursorY int, pasted bool) (history, input []string) {
+	trimmed := strings.TrimRight(screen, " \n")
+	if codexApprovalFooter.MatchString(trimmed) || codexQuestionFooter.MatchString(trimmed) {
+		return nil, nil
+	}
 	lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
 	if cursorY <= 0 || cursorY >= len(lines)-1 {
-		return nil
+		return nil, nil
 	}
-	start, end := codexComposer(lines, cursorY, false)
-	if start == 0 || end == len(lines) || lines[start-1] != lines[end] {
+	start, end := codexComposer(lines, cursorY, pasted)
+	if pasted {
+		// A bracketed paste leaves the cursor on its final row. This
+		// disambiguates blank lines in a shaded multiline paste.
+		end = cursorY + 1
+	} else if start == 0 || end == len(lines) || lines[start-1] != lines[end] {
 		// The input can hold blank lines. Only between two rules can they be
 		// told from the edge of a shaded box.
 		start, end = codexComposer(lines, cursorY, true)
 		if start == 0 || !strings.HasPrefix(lines[start-1], "────────") {
-			return nil
+			return nil, nil
 		}
 	}
 	if start == 0 || end == len(lines) || (lines[start] != "›" && !strings.HasPrefix(lines[start], "› ")) {
-		return nil
+		return nil, nil
 	}
 	border := lines[start-1]
 	if border != lines[end] || (border != "" && !strings.HasPrefix(border, "────────")) {
-		return nil
+		return nil, nil
 	}
 	// Footer hints can follow the input. Another prompt or reply below
 	// the cursor means we did not find the active input.
 	for _, line := range lines[end+1:] {
 		if strings.HasPrefix(line, "›") || strings.HasPrefix(line, "• ") {
-			return nil
+			return nil, nil
 		}
 	}
-	return lines[:start-1]
+	return lines[:start-1], lines[start:end]
 }
 
 var codexQuestionHeading = regexp.MustCompile(`(?m)^  Question [0-9]+/[0-9]+ \([0-9]+ unanswered\)$`)
@@ -183,7 +198,8 @@ func (s CodexSelection) visibleHistory() ([]string, string) {
 	case codexApprovalFooter.MatchString(screen):
 		reason, heading = "approval", codexApprovalHeading
 	default:
-		return codexComposerHistory(s.Screen, s.CursorY), ""
+		history, _ := CodexInputBox(s.Screen, s.CursorY)
+		return history, ""
 	}
 	matches := heading.FindAllStringIndex(screen, -1)
 	if len(matches) == 0 {
@@ -286,6 +302,35 @@ func codexMessageText(lines []string, reply bool) string {
 	}
 	_, body, _ := strings.Cut(strings.Join(lines[:end], " "), " ")
 	return normalizeCodexWhitespace(body)
+}
+
+// CodexPasteHistory returns the text above a verified paste. Long pastes
+// collapse to a single placeholder that includes the character count.
+func CodexPasteHistory(screen string, y int, prompt string) ([]string, bool) {
+	history, box := codexInputBox(screen, y, true)
+	if len(box) == 0 || !strings.HasPrefix(box[0], "› ") {
+		return nil, false
+	}
+	placeholder := fmt.Sprintf("› [Pasted Content %d chars]", utf8.RuneCountInString(prompt))
+	if len(box) == 1 && box[0] == placeholder {
+		return history, true
+	}
+	return history, codexShowsPrompt(normalizeCodexWhitespace(prompt), box)
+}
+
+// CodexSubmitted checks the history above a newly empty composer. A long
+// submission can scroll out of view before the next poll.
+func CodexSubmitted(before, after []string, prompt string) bool {
+	if slices.Equal(before, after) {
+		return false
+	}
+	working := slices.ContainsFunc(after, codexWorking.MatchString) && !slices.ContainsFunc(before, codexWorking.MatchString)
+	for i := len(after) - 1; i >= 0; i-- {
+		if strings.HasPrefix(after[i], "› ") {
+			return codexShowsPrompt(normalizeCodexWhitespace(prompt), after[i:])
+		}
+	}
+	return working
 }
 
 // codexShowsPrompt reports whether lines start with all of user's prompt and
