@@ -1,0 +1,61 @@
+# frozen_string_literal: true
+
+# Generated from packaging/moomux.rb.tmpl in erickgnclvs/moomux.
+class Moomux < Formula
+  desc "Run coding agents in parallel git worktrees and tmux sessions"
+  homepage "https://github.com/erickgnclvs/moomux"
+  version "$version"
+  license "MIT"
+
+  depends_on "afitzgerald/agent-usage/agent-usage"
+  depends_on "git"
+  depends_on "tmux"
+
+  on_macos do
+    on_intel do
+      url "https://github.com/erickgnclvs/moomux/releases/download/v$version/moomux_darwin_amd64.tar.gz"
+      sha256 "$darwin_amd64"
+    end
+    on_arm do
+      url "https://github.com/erickgnclvs/moomux/releases/download/v$version/moomux_darwin_arm64.tar.gz"
+      sha256 "$darwin_arm64"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/erickgnclvs/moomux/releases/download/v$version/moomux_linux_amd64.tar.gz"
+      sha256 "$linux_amd64"
+    end
+    on_arm do
+      url "https://github.com/erickgnclvs/moomux/releases/download/v$version/moomux_linux_arm64.tar.gz"
+      sha256 "$linux_arm64"
+    end
+  end
+
+  def install
+    if OS.mac?
+      libexec.install "Moomux CLI.app"
+      bin.install_symlink libexec/"Moomux CLI.app/Contents/MacOS/moomux"
+    else
+      bin.install "moomux"
+    end
+  end
+
+  service do
+    run [opt_bin/"moomux", "serve"]
+    keep_alive true
+    log_path var/"log/moomux.log"
+    error_log_path var/"log/moomux.log"
+    environment_variables PATH: std_service_path_env
+  end
+
+  test do
+    system "#{bin}/moomux", "--version"
+    if OS.mac?
+      bundle = libexec/"Moomux CLI.app"
+      assert_equal (bundle/"Contents/MacOS/moomux").realpath, (bin/"moomux").realpath
+      system "/usr/bin/codesign", "--verify", "--strict", bundle
+    end
+  end
+end

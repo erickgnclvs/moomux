@@ -50,7 +50,13 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "v2.20.2"
-          args: release --snapshot --clean -f ${{ runner.temp }}/goreleaser.yaml
+          install-only: true
+      # Snapshot builds only warn about deprecated settings. Check the full
+      # release config before building the runner-specific package.
+      - name: Validate release config and build package
+        run: |
+          goreleaser check
+          goreleaser release --snapshot --clean -f "$RUNNER_TEMP/goreleaser.yaml"
       - name: Install on supported Ubuntu LTS releases
         run: |
           for ubuntu in 24.04 26.04; do
