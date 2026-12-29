@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/erickgnclvs/moomux/internal/atomicfile"
+	"github.com/erickgnclvs/moomux/internal/mail"
 )
 
 // EnsureHooks merges the PermissionRequest/PreToolUse/UserPromptSubmit
@@ -68,6 +69,11 @@ func EnsureHooks(home string) (changed bool, err error) {
 	addHook(hooks, "PermissionRequest", "moomux hook codex set")
 	addHook(hooks, "PreToolUse", "moomux hook codex clear")
 	addHook(hooks, "UserPromptSubmit", "moomux hook codex clear")
+	// Messages from other sessions, for a Codex with no shared server to
+	// deliver them through (see App.DeliverMail). Stop is safe here, unlike
+	// for needs-input above: it speaks only when a message is waiting, once.
+	addHook(hooks, "UserPromptSubmit", mail.HookCommand("codex"))
+	addHook(hooks, "Stop", mail.HookCommand("codex"))
 	settings["hooks"] = hooks
 
 	data, err := json.MarshalIndent(settings, "", "  ")

@@ -15,6 +15,10 @@ import (
 // Keep the existing verification error for clients without a picker.
 var errCodexStatus = errors.New("cannot verify the saved Codex thread: show /status in Codex")
 
+// CodexMismatch reports whether err means that a thread was read in full and
+// is not the one on screen, rather than that it couldn't be read.
+func CodexMismatch(err error) bool { return errors.Is(err, errCodexStatus) }
+
 // CodexSelection applies to a single read of a shared Codex server.
 // A choice must name a current writer, including on every subsequent refresh.
 type CodexSelection struct {
@@ -107,6 +111,20 @@ func codexStatusID(screen string) string {
 	return id
 }
 
+// codexComposer is the first row of the input around the cursor and the row
+// after its last. blank says that empty rows belong to it.
+func codexComposer(lines []string, cursorY int, blank bool) (start, end int) {
+	inside := func(line string) bool { return strings.HasPrefix(line, "  ") || blank && line == "" }
+	start, end = cursorY, cursorY+1
+	for start > 0 && inside(lines[start]) {
+		start--
+	}
+	for end < len(lines) && inside(lines[end]) {
+		end++
+	}
+	return start, end
+}
+
 // Codex shades its input box when the terminal supplies a background
 // color. A plain capture then has blank rows in place of horizontal rules.
 // Locate the box around the live cursor so neither a draft nor a suggestion
@@ -116,12 +134,14 @@ func codexComposerHistory(screen string, cursorY int) []string {
 	if cursorY <= 0 || cursorY >= len(lines)-1 {
 		return nil
 	}
-	start, end := cursorY, cursorY+1
-	for start > 0 && strings.HasPrefix(lines[start], "  ") {
-		start--
-	}
-	for end < len(lines) && strings.HasPrefix(lines[end], "  ") {
-		end++
+	start, end := codexComposer(lines, cursorY, false)
+	if start == 0 || end == len(lines) || lines[start-1] != lines[end] {
+		// The input can hold blank lines. Only between two rules can they be
+		// told from the edge of a shaded box.
+		start, end = codexComposer(lines, cursorY, true)
+		if start == 0 || !strings.HasPrefix(lines[start-1], "────────") {
+			return nil
+		}
 	}
 	if start == 0 || end == len(lines) || (lines[start] != "›" && !strings.HasPrefix(lines[start], "› ")) {
 		return nil
@@ -201,10 +221,21 @@ func normalizeCodexWhitespace(text string) string {
 
 func addCodexAnswer(answers map[string]bool, text string, columns int) {
 	answers[normalizeCodexWhitespace(text)] = true
+	for _, fileName := range []bool{false, true} {
+		answers[renderCodexAnswer(text, columns, fileName)] = true
+	}
+}
+
+// Codex 0.180 shows a link to a file, labelled with the file's own name, as
+// that name alone. Earlier versions, and any other link, show the target.
+func renderCodexAnswer(text string, columns int, fileName bool) string {
 	rendered := codexFormatting.ReplaceAllStringFunc(text, func(span string) string {
 		switch span[0] {
 		case '[':
 			label, target, _ := strings.Cut(span[1:], "](")
+			if fileName && filepath.IsAbs(target) && label == filepath.Base(strings.TrimSuffix(target, ")")) {
+				return label
+			}
 			return label + " (" + target
 		case '-':
 			return "• "
@@ -224,7 +255,7 @@ func addCodexAnswer(answers map[string]bool, text string, columns int) {
 			words[i] = strings.ReplaceAll(ansi.Hardwrap(word, width, false), "\n", " ")
 		}
 	}
-	answers[strings.Join(words, " ")] = true
+	return strings.Join(words, " ")
 }
 
 // Codex separates paragraphs and the turn duration with blank lines.
@@ -255,6 +286,29 @@ func codexMessageText(lines []string, reply bool) string {
 	}
 	_, body, _ := strings.Cut(strings.Join(lines[:end], " "), " ")
 	return normalizeCodexWhitespace(body)
+}
+
+// codexShowsPrompt reports whether lines start with all of user's prompt and
+// nothing more. A row ends at a space or, in a long path or link, inside a
+// word, and blank rows separate paragraphs.
+func codexShowsPrompt(user string, lines []string) bool {
+	left := user
+	for i, line := range lines {
+		if left == "" {
+			return !strings.HasPrefix(line, "  ") || strings.HasPrefix(strings.TrimSpace(line), "▸ ")
+		}
+		if i == 0 {
+			line = strings.TrimPrefix(line, "› ")
+		} else if line != "" && !strings.HasPrefix(line, "  ") {
+			return false
+		}
+		rest, ok := strings.CutPrefix(left, normalizeCodexWhitespace(line))
+		if !ok {
+			return false
+		}
+		left = strings.TrimPrefix(rest, " ")
+	}
+	return left == ""
 }
 
 // On a narrow pane Codex pins one line of the prompt above the scrolled
@@ -361,7 +415,7 @@ func codexHistoryMatches(items []Item, lines []string, columns int, requirePromp
 			if i == 0 && !requirePrompt && len(items) > 0 && codexScrolledTurnMatches(user, items[len(items)-1], lines, columns, matchedReply) {
 				return true
 			}
-			if user == "" || msg != user {
+			if user == "" || msg != user && !codexShowsPrompt(user, lines[i:]) {
 				return false
 			}
 			if substantial || matchedReply != "" {

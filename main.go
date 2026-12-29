@@ -83,6 +83,9 @@ Usage:
   moomux tag ...    Tag the session whose worktree you're currently in with
                      a ticket and/or PR URL, or with no flags print its
                      current ticket/PR. Run 'moomux tag -h' for its flags.
+  moomux msg ...    Message another session's agent, whichever agent it is,
+                     and read or answer messages sent to this session.
+                     Run 'moomux msg -h' for its commands.
   moomux move ...   Move sessions into a folder, or back to the top level.
                      Run 'moomux move -h' for its usage.
   moomux park ...   Stop tmux and close the terminal tab for a named
@@ -139,7 +142,11 @@ func main() {
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "hook" {
-		if err := runHook(os.Args[2:]); err != nil {
+		err := runHook(os.Args[2:])
+		if errors.Is(err, errWakeClaude) {
+			os.Exit(2)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
 			os.Exit(1)
 		}
@@ -167,6 +174,13 @@ func main() {
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "tag" {
 		if err := runTag(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "moomux:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "msg" {
+		if err := runMsg(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "moomux:", err)
 			os.Exit(1)
 		}
@@ -1208,6 +1222,7 @@ func run() error {
 		return err
 	}
 	go a.EmptyTrash()
+	go a.CarryMail(context.Background())
 	// Only as the core: a TUI attached to `moomux serve` leaves this to it,
 	// or both could run brew services start at once.
 	startAgentUsage(usage.DefaultPath(home), agentUsageMarker())
@@ -1486,6 +1501,7 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	go a.CarryMail(context.Background())
 	defer ln.Close()
 	fmt.Fprintln(os.Stderr, "moomux: serving on", *sock)
 	srv := &ipc.Server{

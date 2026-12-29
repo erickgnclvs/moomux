@@ -496,6 +496,16 @@ var agentInstallers = []struct {
 		"claude": claudehook.RemoveHooks,
 		"codex":  codexhook.EnsureHooks,
 	}},
+	{"message hook", true, map[string]func(string) (bool, error){
+		"claude":      claudehook.EnsureMessageHook,
+		"antigravity": antigravity.EnsureMessageHook, // Codex's is in EnsureHooks
+	}},
+	{"message skill", false, map[string]func(string) (bool, error){
+		"claude":      claudehook.EnsureMessageSkill,
+		"codex":       codexhook.EnsureMessageSkill,
+		"opencode":    codexhook.EnsureMessageSkill,
+		"antigravity": antigravity.EnsureMessageSkill,
+	}},
 	{"kill command", false, map[string]func(string) (bool, error){
 		"claude":      claudehook.EnsureKillCommand,
 		"codex":       codexhook.EnsureKillCommand,
@@ -2410,7 +2420,7 @@ func codexHooksHint(agent string) string {
 	if agent != "codex" {
 		return ""
 	}
-	return "Codex needs-input hooks were installed/updated in ~/.codex/hooks.json — run /hooks inside Codex once to trust them"
+	return "Codex hooks (needs-input and messages) were installed/updated in ~/.codex/hooks.json — run /hooks inside Codex once to trust them"
 }
 
 // JoinHints combines two non-empty hint strings for display, e.g. a

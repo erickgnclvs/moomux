@@ -257,11 +257,13 @@ For Codex versions that report terminal status, moomux shows `needs-input` when 
 
 Moomux installs commands for parking the current session, tagging it, spawning delegated work, and re-running its worktree setup. It backfills commands for the agent you last created a session with, and every agent an existing session uses, whenever moomux starts, and checks again whenever a session is created or opened. In Claude Code, invoke `/kill`, `/tag`, `/spawn`, or `/reseed`. In current Codex versions, invoke `$kill`, `$tag`, `$spawn`, or `$reseed` (or use `/skills` to select one). Codex skills are installed under `~/.agents/skills/`; restart an already-running Codex session once if a newly installed skill does not appear. In Antigravity, invoke `/kill`, `/tag`, `/spawn`, or `/reseed` too — these are installed as skills under `~/.gemini/config/skills/`, which is what Antigravity exposes as slash commands (its `workflows/` are deprecated).
 
+The `message` skill teaches all four agents to write to each other's sessions with `moomux msg`. See [Messages between sessions](docs/messages.md). After it is first installed, run `/hooks` in Codex once to trust the new message hooks.
+
 The installed tag skill tells Claude Code, Codex, and Antigravity to tag the session as soon as the agent confirms a ticket or open PR belongs to its work, including right after creating a PR. Each link can be tagged independently. The manual tag commands are also available.
 
 `$kill` parks the session (stops its tmux session and closes its terminal tab) without switching back to the moomux list. Despite the name, it is the same as pressing `x`, not `d`: the worktree, branch, and moomux list entry are kept, so the session can be reopened later.
 
-For compatibility, moomux also keeps installing legacy Codex custom prompts under `~/.codex/prompts/`. Older Codex CLI versions may expose those as `/prompts:kill`, `/prompts:tag`, `/prompts:spawn`, and `/prompts:reseed`. Codex and Antigravity skills instruct the agent to run the corresponding `moomux` CLI command; Claude Code commands can execute it directly. opencode sessions have no equivalent yet — use the moomux list.
+For compatibility, moomux also keeps installing legacy Codex custom prompts under `~/.codex/prompts/`. Older Codex CLI versions may expose those as `/prompts:kill`, `/prompts:tag`, `/prompts:spawn`, and `/prompts:reseed`. Codex and Antigravity skills instruct the agent to run the corresponding `moomux` CLI command; Claude Code commands can execute it directly. OpenCode gets the `message` skill only; for the rest, use the moomux list.
 
 The chorded keys have plain-letter alternates for keyboards that can't send modifier+special-key chords (mobile terminal clients, terminals without `extended-keys`): `K`/`J` reorder session, `H`/`L` reorder project, `[`/`]` switch project.
 
@@ -383,6 +385,7 @@ For a feature that spans several repositories — one spawned session per repo, 
 | Command | What it does |
 |---|---|
 | `moomux tag [-ticket <url>] [-pr <url>]` | Tag the session whose worktree you are in. With no flags it prints the current ticket and PR; a flag passed empty (`-ticket ''`) clears that tag. Backs `/tag`. |
+| `moomux msg <command>` | Message the agent in another session, whichever agent it is, and read or answer what this session was sent: `peers`, `send`, `read`, `reply`, `inbox`, `status`, `wait`. See [Messages between sessions](docs/messages.md). |
 | `moomux move -folder <folder> [<session>...]` | Move sessions (by name, `project:name` ID, or tmux name) into a folder, creating it if needed. `-folder ''` moves them back to the top level. With no session it moves the one you are in. If any name doesn't match, nothing moves. |
 | `moomux park <session>` | Stop tmux and close the terminal tab for the named session (its name, `project:name` ID, or tmux name), keeping its worktree and branch. Same as `x`. The session you are running in is refused; `moomux park --self` parks that one, and backs `/kill`. With no session or `--self` it parks nothing. |
 | `moomux reopen [-prompt <text>] <session>` | Reopen a parked session by name with the TUI's revive: a new tmux session in its worktree, with the agent resumed on its last conversation. Like `spawn`, it opens no terminal window; the session shows as live in the TUI and apps, ready to attach. `-prompt` types a message into the agent once it is ready. A name that isn't a parked session fails and lists the parked ones. |
@@ -425,10 +428,10 @@ brew uninstall moomux                  # or delete the binary: rm "$(command -v 
 
 moomux leaves its data in place. To remove it too, delete these after you have deleted or parked every session you care about:
 
-- `~/.config/moomux/`: settings, session list, userscripts
+- `~/.config/moomux/`: settings, session list, messages between sessions, userscripts
 - `~/.local/share/moomux/`: log, socket, and the default worktree root. **Worktrees live here**, so check for unmerged work first.
 
-moomux also added things to other tools. Remove them by hand if you want them gone: the `moomux hook ...` entries in `~/.claude/settings.json` (and `~/.codex/hooks.json`), the `MessageDisplay` entry in `~/.claude/settings.json` that names `moomux/live` (added when the app shows a reply as Claude writes it), the `kill`, `tag`, `spawn` and `reseed` commands under `~/.claude/commands/`, `~/.agents/skills/`, `~/.gemini/config/skills/` and `~/.codex/prompts/`, and the moomux block in `~/.tmux.conf`.
+moomux also added things to other tools. Remove them by hand if you want them gone: the `moomux hook ...` entries in `~/.claude/settings.json` (and `~/.codex/hooks.json` and `~/.gemini/config/hooks.json`), the `MessageDisplay` entry in `~/.claude/settings.json` that names `moomux/live` (added when the app shows a reply as Claude writes it), the `kill`, `tag`, `spawn` and `reseed` commands under `~/.claude/commands/`, `~/.agents/skills/`, `~/.gemini/config/skills/` and `~/.codex/prompts/`, the `message` skill under `~/.claude/skills/`, `~/.agents/skills/` and `~/.gemini/config/skills/`, and the moomux block in `~/.tmux.conf`.
 
 ## Troubleshooting
 

@@ -20,6 +20,7 @@ func TestEnsureCommandsWriteDiscoverableSkills(t *testing.T) {
 		{"tag", EnsureTagCommand},
 		{"spawn", EnsureSpawnCommand},
 		{"reseed", EnsureReseedCommand},
+		{"message", EnsureMessageSkill},
 	} {
 		changed, err := tc.install(home)
 		if err != nil {

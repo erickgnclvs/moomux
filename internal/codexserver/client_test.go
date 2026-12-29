@@ -314,6 +314,44 @@ func TestSteer(t *testing.T) {
 	}
 }
 
+func TestDeliver(t *testing.T) {
+	const started = `"result":{"turn":{"id":"turn-b"}}`
+	for _, tt := range []struct {
+		name, version, state, flags, receipt string
+		want                                 error
+	}{
+		{"idle", "0.180.0", "idle", "", started, nil},
+		{"busy", "0.180.0", "active", `[]`, started, nil},
+		{"waiting for an answer", "0.180.0", "active", `["waitingOnUserInput"]`, "", ErrUnavailable},
+		{"waiting for approval", "0.180.0", "active", `["waitingOnApproval"]`, "", ErrUnavailable},
+		{"refused", "0.180.0", "idle", "", rejection, ErrRejected},
+		{"no receipt", "0.180.0", "idle", "", `"result":{}`, ErrUncertain},
+		{"older server", "0.179.9", "", "", "", ErrUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, ctx := testClient(t, func(target Target) []exchange {
+				var script []exchange
+				if tt.state != "" {
+					script = append(script, steeringStatus(target, tt.state, tt.flags))
+				}
+				if tt.receipt != "" {
+					// No user input: the text is only ever a tool's output.
+					script = append(script, exchange{"turn/start", map[string]any{
+						"threadId": "thread", "input": []any{},
+						"toolOutput": map[string]any{"name": "sample", "namespace": nil, "output": "a notice", "kind": "delegation"},
+					}, tt.receipt})
+				}
+				return script
+			})
+			userAgent := "codex_cli_rs/" + tt.version
+			client.steeringSupported, client.deliverySupported = supportsTurnSteering(userAgent), supportsDelivery(userAgent)
+			if err := client.Deliver(ctx, "sample", "a notice"); !errors.Is(err, tt.want) {
+				t.Fatalf("Deliver = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 func steeringStatus(target Target, state, flags string) exchange {
 	read := threadRead(target, state)
 	if flags != "" {

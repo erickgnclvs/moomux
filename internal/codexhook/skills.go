@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/erickgnclvs/moomux/internal/mail"
 	"github.com/erickgnclvs/moomux/internal/tagguide"
 )
 
@@ -92,4 +93,10 @@ func EnsureSpawnCommand(home string) (bool, error) {
 
 func EnsureReseedCommand(home string) (bool, error) {
 	return ensureCommand(home, "reseed", reseedPrompt, reseedSkillDescription, reseedSkillInstructions)
+}
+
+// EnsureMessageSkill installs the message skill. OpenCode reads the same
+// directory, so this one copy serves both agents.
+func EnsureMessageSkill(home string) (bool, error) {
+	return ensureSkill(home, "message", mail.SkillDescription, mail.SkillInstructions)
 }
