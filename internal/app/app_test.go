@@ -3971,6 +3971,22 @@ func TestStartFirstPromptCodexRefusesUnreadyPane(t *testing.T) {
 	}
 }
 
+func TestStartFirstPromptCodexRefusesHookReview(t *testing.T) {
+	a, _, tm := newTestApp(t, map[string]config.Project{})
+	if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "codex", TmuxSession: "demo:x"}); err != nil {
+		t.Fatal(err)
+	}
+	tm.out["capture-pane -p -t =demo:x:^"] = "UserPromptSubmit hooks\n1 hook needs review before it can run\n› [!] 4 Unnamed hook"
+
+	err := a.StartFirstPrompt("demo:x", "do the thing", true)
+	if err == nil || !strings.Contains(err.Error(), "hook needs review") {
+		t.Fatalf("expected hook review error, got %v", err)
+	}
+	if tm.called("load-buffer") || tm.called("send-keys") {
+		t.Fatalf("sent prompt into Codex hook review: %v", tm.calls)
+	}
+}
+
 func TestStartFirstPromptCodexRequiresPasteMode(t *testing.T) {
 	for _, flagError := range []bool{false, true} {
 		t.Run(fmt.Sprint(flagError), func(t *testing.T) {
