@@ -32,6 +32,7 @@ import (
 func TestMain(m *testing.M) {
 	paneStablePoll = time.Millisecond
 	paneReadyTimeout = 100 * time.Millisecond
+	codexReviewTimeout = 200 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -3933,21 +3934,12 @@ func TestStartFirstPromptCodexWaitsForComposer(t *testing.T) {
 				t.Fatal(err)
 			}
 			startup := []string{"$ codex", "Starting Codex", "Starting Codex", "Starting Codex", "Starting Codex", "Starting Codex"}
-			tm.seq = map[string][]string{"capture-pane -p -t =demo:x:^": append(startup, "› Ask Codex to do anything", "› Ask Codex to do anything", "› Ask Codex to do anything")}
-			if err := a.StartFirstPrompt("demo:x", "do the thing", autoSubmit); err != nil {
+			c := simulateCodex(a, tm, append(startup, composer)...)
+			if err := a.StartFirstPrompt("demo:x", brief, autoSubmit); err != nil {
 				t.Fatal(err)
 			}
-			captures := 0
-			for _, call := range tm.calls {
-				if call[0] == "capture-pane" {
-					captures++
-				}
-				if call[0] == "load-buffer" && captures <= len(startup) {
-					t.Fatalf("pasted into startup screen after %d captures", captures)
-				}
-			}
-			if !tm.called("load-buffer do the thing") {
-				t.Fatal("never pasted prompt")
+			if c.unsafe || c.pastes != 1 || (c.enters == 1) != autoSubmit || !tm.called("load-buffer "+brief) {
+				t.Fatalf("unexpected Codex delivery: %v", tm.calls)
 			}
 		})
 	}
@@ -3960,7 +3952,7 @@ func TestStartFirstPromptCodexRefusesUnreadyPane(t *testing.T) {
 			if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "codex", TmuxSession: "demo:x"}); err != nil {
 				t.Fatal(err)
 			}
-			tm.out["capture-pane -p -t =demo:x:^"] = screen
+			simulateCodex(a, tm, screen)
 			if err := a.StartFirstPrompt("demo:x", "do the thing", true); err == nil {
 				t.Fatal("expected readiness error")
 			}
@@ -3976,7 +3968,7 @@ func TestStartFirstPromptCodexRefusesHookReview(t *testing.T) {
 	if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "codex", TmuxSession: "demo:x"}); err != nil {
 		t.Fatal(err)
 	}
-	tm.out["capture-pane -p -t =demo:x:^"] = "UserPromptSubmit hooks\n1 hook needs review before it can run\n› [!] 4 Unnamed hook"
+	simulateCodex(a, tm, "UserPromptSubmit hooks\n1 hook needs review before it can run\n› [!] 4 Unnamed hook")
 
 	err := a.StartFirstPrompt("demo:x", "do the thing", true)
 	if err == nil || !strings.Contains(err.Error(), "hook needs review") {
@@ -3994,10 +3986,11 @@ func TestStartFirstPromptCodexRequiresPasteMode(t *testing.T) {
 			if err := a.Store.Put(session.Session{ID: "demo:x", Agent: "codex", TmuxSession: "demo:x"}); err != nil {
 				t.Fatal(err)
 			}
-			tm.out["capture-pane -p -t =demo:x:^"] = "  › Ask Codex to do anything"
-			flag := "display-message -p -t =demo:x:^ #{bracket_paste_flag}"
-			tm.out[flag] = "0"
-			tm.failOn[flag] = flagError
+			c := simulateCodex(a, tm, composer)
+			c.meta = "%7 codex 0 2 1 0"
+			if flagError {
+				c.meta = "unavailable"
+			}
 			if err := a.StartFirstPrompt("demo:x", "do the thing", false); err == nil {
 				t.Fatal("expected readiness error")
 			}
@@ -4363,8 +4356,8 @@ func TestFirstPromptUsesResolvedAgent(t *testing.T) {
 	if err := a.rememberAgent("codex"); err != nil {
 		t.Fatal(err)
 	}
-	tmuxName := TmuxSessionName(session.MakeID("demo", "feat"), "feat")
-	tm.out["capture-pane -p -t ="+tmuxName+":^"] = "› Ask Codex to do anything"
+	c := simulateCodex(a, tm, composer)
+	c.pasted = "\n› do it\n\n  ? for shortcuts"
 
 	s, _, err := a.CreateSession(session.CreateRequest{
 		Project: "demo", Name: "feat", // no Agent: use the last one

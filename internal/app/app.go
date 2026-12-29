@@ -45,6 +45,9 @@ type App struct {
 	// recovery in this session. Other sessions stay independent.
 	promptWrites sync.Map
 
+	// OnCodexReview lets a CLI caller show how to attach while delivery waits.
+	OnCodexReview func(tmuxSession string)
+
 	Cfg          *config.Config
 	CfgPath      string
 	Store        *session.Store
@@ -457,13 +460,20 @@ func (a *App) confirmLaunchCommandSubmitted(tmuxName, cmd string) {
 			// clearing the screen, or a "command not found", leaves the
 			// echoed command visible above, and that cost every launch the
 			// full retry budget plus two stray Enters into the shell.
-			if err == nil && !strings.HasSuffix(strings.TrimRight(cur, " \n"), cmd) {
+			if err != nil || stuckPromptMarker(cur) != "" || !strings.HasSuffix(strings.TrimRight(cur, " \n"), cmd) {
 				submitted = true
 				break
 			}
 		}
 		if submitted || attempt >= enterConfirmRetries {
 			return
+		}
+		// A Codex menu may also end in the command name. Only the shell
+		// can still need the launch Enter.
+		if cmd == "codex" || strings.HasPrefix(cmd, "codex ") {
+			if shows, ok := a.Tmux.ShowsCodex(tmuxName); !ok || shows {
+				return
+			}
 		}
 		if err := a.Tmux.PressEnter(tmuxName); err != nil {
 			return
@@ -1085,21 +1095,8 @@ func (a *App) CreateSessionReport(req session.CreateRequest) (session.Session, C
 			s = updated
 		}
 	}
-	// Compose off the agent that actually launched, not the one the request
-	// named: an empty Agent means "the last agent used", which
-	// createSession resolves — and whether the thinking level became a
-	// launch flag or a prompt prefix depends on which agent that turned out
-	// to be. Composing off the unresolved name applied it both ways for a
-	// codex default asked for with no explicit -agent.
-	resolved := req
-	resolved.Agent = s.AgentName()
-	if prompt := a.FirstPrompt(resolved); prompt != "" {
-		// Storing it is best-effort: the prompt the agent is about to be
-		// handed matters more than moomux's own record of it.
-		if updated, promptErr := a.SetSessionPrompt(s.ID, prompt); promptErr == nil {
-			s = updated
-		}
-		if err := a.StartFirstPrompt(s.TmuxSession, prompt, req.AutoSubmit); err != nil {
+	if s.Prompt != "" {
+		if err := a.StartFirstPrompt(s.TmuxSession, s.Prompt, req.AutoSubmit); err != nil {
 			report.PromptErr = err
 			hint = joinHint(hint, fmt.Sprintf("couldn't send first prompt: %v", err))
 		}
@@ -1356,7 +1353,11 @@ func (a *App) createNamedSession(req session.CreateRequest, name string) (sessio
 	}
 	hint = JoinHints(hint, userscriptHint)
 
+	// Persist the composed brief with the session, before any wait for input.
+	// Only the resolved agent tells us whether thinking became a launch flag.
+	req.Agent = agent
 	s := session.Session{
+		Prompt:       a.FirstPrompt(req),
 		ID:           id,
 		Project:      project,
 		Name:         name,
@@ -1416,7 +1417,7 @@ var (
 	paneReadyTimeout = 15 * time.Second
 )
 
-// stuckPromptMarkers are substrings seen in real incidents where a pane's
+// credentialMarkers are substrings seen in real incidents where a pane's
 // tty landed on an interactive credential prompt — e.g. an SSH passphrase
 // prompt, surfaced when a worktree-create userscript or the agent's own
 // launch command needs to auth over SSH and the environment's ssh-agent
@@ -1424,7 +1425,12 @@ var (
 // looks exactly as "stable" as an idle agent input box, but typing the task
 // text into it just spams a wrong-passphrase loop until the text runs out,
 // and the agent itself never receives anything.
-//
+var credentialMarkers = []string{
+	"enter passphrase",
+	"password:",
+	"verification code",
+}
+
 // "do you trust the files" covers Claude Code's own workspace-trust dialog.
 // CreateSession pre-approves every new worktree in ~/.claude.json (see
 // claudehook.TrustDirectory) specifically so this dialog never shows — but
@@ -1436,10 +1442,7 @@ var (
 // into it does nothing (it's a Yes/No chooser, not a text field) — Enter
 // just dismisses it, discarding the prompt with no error. Treating it as a
 // stuck prompt turns that into a clear, actionable failure instead.
-var stuckPromptMarkers = []string{
-	"enter passphrase",
-	"password:",
-	"verification code",
+var reviewMarkers = []string{
 	"do you trust the files",
 	"do you trust the contents of this project",
 	"trust this folder?",
@@ -1449,11 +1452,19 @@ var stuckPromptMarkers = []string{
 	"hooks need review before they can run",
 }
 
-// stuckPromptMarker returns the first stuckPromptMarkers substring found in
+// stuckPromptMarker returns the first interactive prompt marker found in
 // content (case-insensitive), or "" if none match.
 func stuckPromptMarker(content string) string {
-	lower := strings.ToLower(content)
-	for _, m := range stuckPromptMarkers {
+	if marker := promptMarker(content, credentialMarkers); marker != "" {
+		return marker
+	}
+	return promptMarker(content, reviewMarkers)
+}
+
+func promptMarker(content string, markers []string) string {
+	// Narrow panes can wrap a question between any two words.
+	lower := strings.ToLower(strings.Join(strings.Fields(content), " "))
+	for _, m := range markers {
 		if strings.Contains(lower, m) {
 			return m
 		}
@@ -1468,7 +1479,7 @@ func stuckPromptMarker(content string) string {
 // caller proceeds best-effort regardless, same as the fixed-delay behavior
 // this replaces. Returns an error, without proceeding, if the pane it landed
 // on looks like a stuck interactive prompt rather than the agent (see
-// stuckPromptMarkers) — sending the caller's text into that would be
+// stuckPromptMarker) — sending the caller's text into that would be
 // actively harmful, not just wasted.
 func (a *App) waitForPaneReady(tmuxSession string) error {
 	deadline := time.Now().Add(paneReadyTimeout)
@@ -1547,46 +1558,6 @@ func (a *App) waitForPaneAcceptingPaste(tmuxSession string) {
 		}
 		if time.Now().After(deadline) {
 			return
-		}
-		time.Sleep(paneStablePoll)
-	}
-}
-
-// waitForCodexComposer waits for Codex's input row, not just a stable
-// screen. Codex enables bracketed paste before terminal probing and startup
-// finish, so the flag alone can still send text into startup input handling.
-func (a *App) waitForCodexComposer(tmuxSession string) error {
-	deadline := time.Now().Add(paneReadyTimeout)
-	last, stable := "", 0
-	for {
-		cur, err := a.Tmux.CapturePane(tmuxSession)
-		ready := false
-		if err == nil {
-			if marker := stuckPromptMarker(cur); marker != "" {
-				return fmt.Errorf("pane is showing an interactive prompt (%q), not the agent — refusing to type the prompt into it", marker)
-			}
-			for _, line := range strings.Split(cur, "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "›") {
-					ready = true
-					break
-				}
-			}
-		}
-		if ready {
-			on, flagErr := a.Tmux.BracketedPaste(tmuxSession)
-			ready = flagErr == nil && on
-		}
-		if ready && cur == last {
-			stable++
-		} else {
-			stable = 0
-		}
-		if stable >= paneStableChecks {
-			return nil
-		}
-		last = cur
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for Codex's chat input; first prompt was not sent")
 		}
 		time.Sleep(paneStablePoll)
 	}
@@ -1754,20 +1725,18 @@ func (a *App) StartFirstPrompt(tmuxSession, prompt string, autoSubmit bool) erro
 	if prompt == "" {
 		return nil
 	}
-	agent := ""
+	var target session.Session
 	for _, s := range a.Store.All() {
 		if s.TmuxSession == tmuxSession {
-			agent = s.AgentName()
+			target = s
 			break
 		}
 	}
-	switch agent {
+	switch target.AgentName() {
 	case "opencode":
 		return a.startOpenCodeFirstPrompt(tmuxSession, prompt, autoSubmit)
 	case "codex":
-		if err := a.waitForCodexComposer(tmuxSession); err != nil {
-			return err
-		}
+		return a.startCodexFirstPrompt(target, prompt, autoSubmit)
 	case "antigravity":
 		if err := a.waitForAntigravityComposer(tmuxSession); err != nil {
 			return err

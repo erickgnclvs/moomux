@@ -437,6 +437,13 @@ func (c *Client) PressEnter(session string) error {
 // (see PressEnter), with a short gap between them, is the pattern that
 // actually submits.
 func (c *Client) PasteText(session, text string) error {
+	return c.pasteText(text, func(buffer string) error {
+		_, err := c.runAgentPane(session, "paste-buffer", "-p", "-d", "-t", agentTarget, "-b", buffer)
+		return err
+	})
+}
+
+func (c *Client) pasteText(text string, paste func(string) error) error {
 	f, err := os.CreateTemp("", "moomux-paste-*")
 	if err != nil {
 		return fmt.Errorf("paste text: %w", err)
@@ -468,7 +475,7 @@ func (c *Client) PasteText(session, text string) error {
 	// -d deletes the buffer immediately after pasting, so it doesn't linger
 	// in tmux's paste-buffer stack (visible to, and reusable by, anything
 	// else in the session via prefix-]).
-	_, err = c.runAgentPane(session, "paste-buffer", "-p", "-d", "-t", agentTarget, "-b", buffer)
+	err = paste(buffer)
 	if err != nil {
 		_, _ = c.Runner.Run("delete-buffer", "-b", buffer)
 	}

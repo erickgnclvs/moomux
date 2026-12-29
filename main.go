@@ -580,10 +580,6 @@ func setupLogging() {
 	})
 }
 
-// runSpawn implements `moomux spawn`: create a session (worktree + tmux +
-// agent, same as the TUI's "new session" action) and, if -prompt is given,
-// type it into the agent's pane as its first task. Fire-and-forget — it
-// prints the new tmux session name and exits without waiting on the agent.
 // explicitFlagOverride returns a pointer to value if name was explicitly
 // passed on fs's command line, or nil if it was left at its default — so a
 // caller like CreateSession's dangerous can tell "explicitly false" apart
@@ -648,6 +644,11 @@ func parseSpawn(args []string) (spawnArgs, error) {
 	}, nil
 }
 
+func showCodexReview(name string) {
+	fmt.Fprintf(os.Stderr, "moomux: waiting for your Codex trust or hook review decision. Attach with: tmux attach -t %s\n", name)
+}
+
+// runSpawn waits for prompt delivery, but never waits for the agent's reply.
 func runSpawn(args []string) error {
 	sa, err := parseSpawn(args)
 	if err != nil {
@@ -693,6 +694,7 @@ func runSpawn(args []string) error {
 	// applied the thinking prefix by hand and never stored the prompt on
 	// the session at all, so a spawned session showed no prompt in the list.
 	req.AutoSubmit = req.Prompt != ""
+	a.OnCodexReview = showCodexReview
 	s, report, err := a.CreateSessionReport(req)
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
@@ -1031,7 +1033,7 @@ func runReopen(name, prompt string) error {
 		s = updated
 	}
 	fmt.Println(s.TmuxSession)
-	// Spawn's prompt delivery: waits for the agent's pane, pastes, submits.
+	a.OnCodexReview = showCodexReview
 	if err := a.StartFirstPrompt(s.TmuxSession, prompt, true); err != nil {
 		return fmt.Errorf("send prompt: %w (session %s was reopened but needs attention: tmux attach -t %s)",
 			err, s.TmuxSession, s.TmuxSession)

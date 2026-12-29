@@ -376,7 +376,11 @@ A `-name` that starts with the session's own Linear ticket loses that prefix: `e
 
 `-base` cuts the new branch from that branch instead of the project's base branch. `-pr` attaches a pull request URL. `spawn` never opens a terminal; the session runs in tmux.
 
-`-folder` files the new session under that folder, creating it if it doesn't exist yet — handy for keeping a batch of delegated sessions together. It's fire-and-forget: prints the new tmux session's name and exits immediately, without waiting for the agent or reporting anything back. Run `moomux spawn -h` for the full flag list, or `moomux --help` for top-level usage.
+`-folder` files the new session under that folder, creating it if it doesn't exist yet — handy for keeping a batch of delegated sessions together. With `-prompt`, `spawn` waits for delivery and exits without waiting for the reply. Run `moomux spawn -h` for the full flag list, or `moomux --help` for top-level usage.
+
+If Codex asks you to trust a folder or review hooks, `spawn` and `reopen -prompt` print an attach command on stderr and wait up to five minutes. Make the decision in Codex. Moomux sends the brief once it sees an empty chat input. It never selects a menu option.
+
+If Codex exits, the wait expires, or Moomux cannot verify delivery, the command exits nonzero. Check the chat and draft before retrying. The original brief stays in the session details. For a different reopen prompt, the error gives the path to a private recovery file beside `sessions.json`. Moomux never replays a saved prompt on its own.
 
 For a feature that spans several repositories — one spawned session per repo, all of them having to agree with each other — pass `-peers <other session names> -contract <path to the shared plan>` and spawn appends the coordination rules to the prompt. See [Coordinating sessions across several repositories](docs/multi-repo-sessions.md) for the rules and why.
 
