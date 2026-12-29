@@ -1443,6 +1443,10 @@ var stuckPromptMarkers = []string{
 	"do you trust the files",
 	"do you trust the contents of this project",
 	"trust this folder?",
+	// Codex's hook approval list has a selected › row, which otherwise looks
+	// like its chat composer and silently consumes a spawned session's prompt.
+	"hook needs review before it can run",
+	"hooks need review before they can run",
 }
 
 // stuckPromptMarker returns the first stuckPromptMarkers substring found in
