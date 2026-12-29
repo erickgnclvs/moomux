@@ -338,7 +338,7 @@ func TestDeliver(t *testing.T) {
 					// No user input: the text is only ever a tool's output.
 					script = append(script, exchange{"turn/start", map[string]any{
 						"threadId": "thread", "input": []any{},
-						"toolOutput": map[string]any{"name": "sample", "namespace": nil, "output": "a notice", "kind": "delegation"},
+						"toolOutput": map[string]any{"name": "sample", "namespace": nil, "output": "a notice", "kind": "toolResult"},
 					}, tt.receipt})
 				}
 				return script

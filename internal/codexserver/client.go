@@ -397,9 +397,10 @@ func (c *Client) Start(ctx context.Context, text string) error {
 }
 
 // Deliver hands text to the verified thread as the output of a tool called
-// name, not as user input: Codex shows it as delegated work and gives it no
-// user authority. An idle thread starts a turn; a running one takes the text
-// into its current turn. The input box is not involved.
+// name, not as user input: Codex shows it as an ordinary tool result rather
+// than a prompt, and gives it no user authority. An idle thread starts a
+// turn; a running one takes the text into its current turn. The input box is
+// not involved.
 func (c *Client) Deliver(ctx context.Context, name, text string) error {
 	if !c.deliverySupported {
 		return ErrUnavailable
@@ -414,7 +415,7 @@ func (c *Client) Deliver(ctx context.Context, name, text string) error {
 	var result struct{ Turn struct{ ID string } }
 	params := map[string]any{
 		"threadId": c.target.Thread, "input": []any{},
-		"toolOutput": map[string]any{"name": name, "namespace": nil, "output": text, "kind": "delegation"},
+		"toolOutput": map[string]any{"name": name, "namespace": nil, "output": text, "kind": "toolResult"},
 	}
 	err = c.call(ctx, "turn/start", params, &result)
 	if declinedTurnAction(err) {
