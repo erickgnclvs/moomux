@@ -506,7 +506,10 @@ func (c *Client) RunningAgent(session string) string {
 	if err != nil {
 		return ""
 	}
-	name := filepath.Base(strings.TrimSpace(out))
+	return agentNamed(filepath.Base(strings.TrimSpace(out)))
+}
+
+func agentNamed(name string) string {
 	// A native Claude Code runs as a binary named for its version (2.1.339).
 	if isClaudeCommand(name) {
 		return "claude"

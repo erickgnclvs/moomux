@@ -292,6 +292,76 @@ func LatestOpenCode(cwd string) string {
 	return ""
 }
 
+// OpenCodeShown is the OpenCode v2 conversation in cwd that paneTitle, the
+// terminal title OpenCode sets, names. It is "" unless exactly one fits.
+func OpenCodeShown(cwd, paneTitle string) string {
+	title, ok := strings.CutPrefix(paneTitle, "OC | ")
+	home, err := os.UserHomeDir()
+	if !ok || err != nil {
+		return ""
+	}
+	var dirs []string
+	for _, p := range cwdPaths(cwd) {
+		dirs = append(dirs, quote(p))
+	}
+	match := "title = " + quote(title)
+	// A long title may be cut short on the pane.
+	if head, cut := strings.CutSuffix(strings.TrimSuffix(title, "…"), "..."); (cut || head != title) && head != "" {
+		match = "(" + match + " OR instr(title, " + quote(head) + ") = 1)"
+	}
+	db := prompt.OpenCodeDB(home)
+	if _, err := os.Stat(db); err != nil {
+		return "" // sqlite3 would create an empty database here
+	}
+	ids, err := queryIDs(db, "SELECT id FROM session_v2 WHERE parent_id IS NULL AND directory IN ("+strings.Join(dirs, ",")+") AND "+match)
+	if err != nil || len(ids) != 1 {
+		return ""
+	}
+	return ids[0]
+}
+
+// OpenCodeFolder is the directory the OpenCode v2 conversation id started in,
+// or "".
+func OpenCodeFolder(id string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	db := prompt.OpenCodeDB(home)
+	if _, err := os.Stat(db); err != nil {
+		return ""
+	}
+	dirs, err := queryIDs(db, "SELECT directory AS id FROM session_v2 WHERE id = "+quote(id))
+	if err != nil || len(dirs) != 1 {
+		return ""
+	}
+	return dirs[0]
+}
+
+// CodexFolder is the directory Codex thread id started in, or "".
+func CodexFolder(id string) string {
+	home, err := CodexHome()
+	if err != nil {
+		return ""
+	}
+	paths, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	if len(paths) != 1 || CodexRolloutID(paths[0]) != id {
+		return ""
+	}
+	f, err := os.Open(paths[0])
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var meta struct {
+		Payload struct{ ID, CWD string }
+	}
+	if json.NewDecoder(f).Decode(&meta) != nil || meta.Payload.ID != id {
+		return ""
+	}
+	return meta.Payload.CWD
+}
+
 // LatestAntigravity returns the newest top-level Antigravity conversation in
 // cwd, or "". Antigravity's own --continue falls back to parent/child
 // directories, so querying conversation_summaries.db for cwd directly keeps

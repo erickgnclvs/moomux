@@ -24,6 +24,9 @@ func runHook(args []string) error {
 	if len(args) == 2 && args[1] == "bind" && (args[0] == "codex" || args[0] == "antigravity") {
 		return bindConversationHook(args[0], os.Stdin)
 	}
+	if len(args) == 2 && args[1] == "mail" && (args[0] == "claude" || args[0] == "codex" || args[0] == "antigravity") {
+		return runMailHook(args[0], os.Stdin, os.Stdout, os.Stderr)
+	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "opencode" && args[1] == "launch-model" {
 		var agent string
 		if len(args) == 4 {

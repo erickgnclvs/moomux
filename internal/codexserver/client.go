@@ -31,6 +31,7 @@ type Client struct {
 	requestID          uint64
 	targetedInterrupt  bool
 	steeringSupported  bool
+	deliverySupported  bool
 	questionsSupported bool
 	question           *questionJoin
 }
@@ -48,26 +49,52 @@ type rpcError int
 func (rpcError) Error() string { return ErrRejected.Error() }
 func (rpcError) Unwrap() error { return ErrRejected }
 
+// dialServer connects to Codex's control socket and says which process owns it.
+func dialServer(ctx context.Context) (net.Conn, int, error) {
+	home, err := conversation.CodexHome()
+	if err != nil {
+		return nil, 0, err
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", filepath.Join(home, "app-server-control", "app-server-control.sock"))
+	if err != nil {
+		return nil, 0, err
+	}
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	var pid int
+	if err == nil {
+		var peerErr error
+		err = errors.Join(raw.Control(func(fd uintptr) { pid, peerErr = peerPID(int(fd)) }), peerErr)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, 0, err
+	}
+	return conn, pid, nil
+}
+
+// ServerPID is the process of Codex's shared server, or 0 if none answers.
+func ServerPID(ctx context.Context) int {
+	conn, pid, err := dialServer(ctx)
+	if err != nil {
+		return 0
+	}
+	conn.Close()
+	return pid
+}
+
 // Connect only to the control socket owned by the same process to which
 // the foreground Codex client is connected. A PID file alone is insufficient.
 func Open(ctx context.Context, target Target) (*Client, error) {
-	home, err := conversation.CodexHome()
-	if err != nil || target.PID <= 1 || target.Thread == "" {
+	if target.PID <= 1 || target.Thread == "" {
 		return nil, ErrUnavailable
 	}
-	address := filepath.Join(home, "app-server-control", "app-server-control.sock")
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-		conn, err := d.DialContext(ctx, "unix", address)
+		conn, pid, err := dialServer(ctx)
 		if err != nil {
 			return nil, err
 		}
-		raw, err := conn.(*net.UnixConn).SyscallConn()
-		var pid int
-		if err == nil {
-			err = raw.Control(func(fd uintptr) { pid, _ = peerPID(int(fd)) })
-		}
-		if err != nil || pid != target.PID {
+		if pid != target.PID {
 			conn.Close()
 			return nil, ErrUnavailable
 		}
@@ -90,6 +117,7 @@ func Open(ctx context.Context, target Target) (*Client, error) {
 	if json.Unmarshal(initialized, &identity) == nil {
 		c.targetedInterrupt = supportsTargetedInterrupt(identity.UserAgent)
 		c.steeringSupported = supportsTurnSteering(identity.UserAgent)
+		c.deliverySupported = supportsDelivery(identity.UserAgent)
 		c.questionsSupported = supportsQuestions(identity.UserAgent)
 	}
 	return c, nil
@@ -107,6 +135,13 @@ func supportsTargetedInterrupt(userAgent string) bool {
 func supportsTurnSteering(userAgent string) bool {
 	version, ok := stableVersion(userAgent)
 	return ok && (version[0] > 0 || version[1] > 177 || version[1] == 177 && version[2] >= 4)
+}
+
+// Codex 0.180.0 is the first release checked to take a tool's output as a
+// turn of its own. An older one might start a turn on nothing.
+func supportsDelivery(userAgent string) bool {
+	version, ok := stableVersion(userAgent)
+	return ok && (version[0] > 0 || version[1] >= 180)
 }
 
 func stableVersion(userAgent string) ([3]uint64, bool) {
@@ -353,6 +388,36 @@ func (c *Client) Start(ctx context.Context, text string) error {
 	params := map[string]any{"threadId": c.target.Thread, "input": []map[string]string{{"type": "text", "text": text}}}
 	err = c.call(ctx, "turn/start", params, &result)
 	if errors.Is(err, ErrRejected) {
+		return ErrRejected
+	}
+	if err != nil || result.Turn.ID == "" {
+		return ErrUncertain
+	}
+	return nil
+}
+
+// Deliver hands text to the verified thread as the output of a tool called
+// name, not as user input: Codex shows it as delegated work and gives it no
+// user authority. An idle thread starts a turn; a running one takes the text
+// into its current turn. The input box is not involved.
+func (c *Client) Deliver(ctx context.Context, name, text string) error {
+	if !c.deliverySupported {
+		return ErrUnavailable
+	}
+	status, err := c.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if status.waitingOnInput || status.waitingOnApproval {
+		return ErrUnavailable // the user is answering a prompt; try later
+	}
+	var result struct{ Turn struct{ ID string } }
+	params := map[string]any{
+		"threadId": c.target.Thread, "input": []any{},
+		"toolOutput": map[string]any{"name": name, "namespace": nil, "output": text, "kind": "delegation"},
+	}
+	err = c.call(ctx, "turn/start", params, &result)
+	if declinedTurnAction(err) {
 		return ErrRejected
 	}
 	if err != nil || result.Turn.ID == "" {

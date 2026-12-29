@@ -55,35 +55,69 @@ func SupportsDisplay(version string) bool {
 // path, leaving every other setting's value as it was. A running Claude
 // picks the change up without a restart.
 func EnsureDisplayHook(path string) error {
+	_, err := ensureHook(path, []string{"MessageDisplay"}, map[string]any{"type": "command", "command": displayCommand, "timeout": 5})
+	return err
+}
+
+// ensureHook adds handler to each event in the settings file at path, unless
+// that event already runs the same command.
+func ensureHook(path string, events []string, handler map[string]any) (changed bool, err error) {
 	unlock, err := atomicfile.Lock(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return false, err
 	}
 	settings, hooks := map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(old)) > 0 {
 		if err := json.Unmarshal(old, &settings); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			return false, fmt.Errorf("%s: %w", path, err)
 		}
 	}
 	if raw, ok := settings["hooks"]; ok {
 		if err := json.Unmarshal(raw, &hooks); err != nil {
-			return fmt.Errorf("%s hooks: %w", path, err)
+			return false, fmt.Errorf("%s hooks: %w", path, err)
 		}
 	}
 	if settings == nil || hooks == nil {
-		return fmt.Errorf("%s: null settings or hooks", path)
+		return false, fmt.Errorf("%s: null settings or hooks", path)
 	}
-	var groups []json.RawMessage
-	if raw, ok := hooks["MessageDisplay"]; ok {
-		if err := json.Unmarshal(raw, &groups); err != nil {
-			return fmt.Errorf("%s MessageDisplay: %w", path, err)
+	for _, event := range events {
+		var groups []json.RawMessage
+		if raw, ok := hooks[event]; ok {
+			if err := json.Unmarshal(raw, &groups); err != nil {
+				return false, fmt.Errorf("%s %s: %w", path, event, err)
+			}
 		}
+		if runsCommand(groups, handler["command"]) {
+			continue
+		}
+		entry, err := encode(map[string]any{"hooks": []any{handler}})
+		if err != nil {
+			return false, err
+		}
+		if hooks[event], err = encode(append(groups, entry)); err != nil {
+			return false, err
+		}
+		changed = true
 	}
+	if !changed {
+		return false, nil
+	}
+	if settings["hooks"], err = encode(hooks); err != nil {
+		return false, err
+	}
+	data, err := encode(settings)
+	if err != nil {
+		return false, err
+	}
+	return true, writeFileAtomic(path, data)
+}
+
+func runsCommand(groups []json.RawMessage, command any) bool {
 	for _, raw := range groups {
 		var g struct {
 			Hooks []struct {
@@ -94,28 +128,12 @@ func EnsureDisplayHook(path string) error {
 			continue
 		}
 		for _, h := range g.Hooks {
-			if h.Command == displayCommand {
-				return nil
+			if h.Command == command {
+				return true
 			}
 		}
 	}
-	entry, err := encode(map[string]any{"hooks": []any{
-		map[string]any{"type": "command", "command": displayCommand, "timeout": 5},
-	}})
-	if err != nil {
-		return err
-	}
-	if hooks["MessageDisplay"], err = encode(append(groups, entry)); err != nil {
-		return err
-	}
-	if settings["hooks"], err = encode(hooks); err != nil {
-		return err
-	}
-	data, err := encode(settings)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, data)
+	return false
 }
 
 // encode is indented JSON that leaves &, < and > in commands readable.

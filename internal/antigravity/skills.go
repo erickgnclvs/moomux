@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/erickgnclvs/moomux/internal/atomicfile"
+	"github.com/erickgnclvs/moomux/internal/mail"
 	"github.com/erickgnclvs/moomux/internal/tagguide"
 )
 
@@ -99,4 +100,9 @@ func EnsureSpawnCommand(home string) (bool, error) {
 // EnsureReseedCommand installs the /reseed skill — see ensureSkill.
 func EnsureReseedCommand(home string) (bool, error) {
 	return ensureSkill(home, "reseed", reseedSkillDescription, reseedSkillInstructions)
+}
+
+// EnsureMessageSkill installs the message skill — see ensureSkill.
+func EnsureMessageSkill(home string) (bool, error) {
+	return ensureSkill(home, "message", mail.SkillDescription, mail.SkillInstructions)
 }

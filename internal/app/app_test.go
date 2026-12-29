@@ -661,8 +661,9 @@ func TestCreateSessionRemovesOldClaudeHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "moomux hook claude") {
-		t.Errorf("settings.json still has moomux hooks: %s", data)
+	// The message hook, which is current, may be there.
+	if strings.Contains(string(data), "moomux hook claude set") || strings.Contains(string(data), "moomux hook claude clear") {
+		t.Errorf("settings.json still has the old moomux hooks: %s", data)
 	}
 	if !strings.Contains(string(data), "echo done") {
 		t.Errorf("settings.json lost the user's own hook: %s", data)
@@ -1633,7 +1634,7 @@ func TestOpenSessionIsEnsureTmux(t *testing.T) {
 	}
 	// The one-time Codex hooks notice is EnsureTmux's, and reaching it is
 	// how we know OpenSession is that call and nothing more.
-	if !strings.Contains(hint, "Codex needs-input hooks") {
+	if !strings.Contains(hint, "~/.codex/hooks.json") {
 		t.Fatalf("want EnsureTmux's hint passed straight through, got %q", hint)
 	}
 	if tm.called("new-session") {
@@ -1801,8 +1802,9 @@ func TestOpenSessionRemovesOldClaudeHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "moomux hook claude") {
-		t.Errorf("settings.json still has moomux hooks: %s", data)
+	// The message hook, which is current, may be there.
+	if strings.Contains(string(data), "moomux hook claude set") || strings.Contains(string(data), "moomux hook claude clear") {
+		t.Errorf("settings.json still has the old moomux hooks: %s", data)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Errorf("old marker not removed: stat err = %v", err)

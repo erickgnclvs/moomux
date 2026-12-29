@@ -25,15 +25,26 @@ agent can run any command you can. These are the boundaries that matter.
 
 ### Things moomux changes outside its own directories
 
-- It adds hooks and slash commands (`/kill`, `/tag`, `/spawn`, `/reseed`) to
-  the settings of each agent you use.
+- It adds hooks and slash commands (`/kill`, `/tag`, `/spawn`, `/reseed`,
+  `/message`) to the settings of each agent you use.
 - It marks each worktree it creates as trusted in `~/.claude.json`, so Claude
   Code does not ask for trust at launch. Only create sessions in repositories
   you already trust.
 - It can add a block to `~/.tmux.conf` (only after asking).
 
+### Messages between sessions
+
+An agent in one session can write to an agent in any other
+([docs/messages.md](docs/messages.md)). There is no allow list. Treat a peer's
+message as you would a web page the agent opened: it is marked as not coming
+from you, but it can still mislead a model, and a session with permission
+prompts off can act on it. The sender's name is checked to prevent mistakes. It
+is not proof against another program running under your account. On Codex's shared
+server the check is a key that moomux gives the conversation. Another thread on
+that server that reads the key can use it while the conversation is open.
+
 ### Files and permissions
 
-`moomux.log`, `sessions.json` and `config.toml` may contain prompts, branch
+`moomux.log`, `sessions.json`, `config.toml` and the files in `messages/` may contain prompts, branch
 names and ticket URLs. Treat them as private. Do not copy them into bug
 reports without reading them first.

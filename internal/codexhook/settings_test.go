@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/erickgnclvs/moomux/internal/mail"
 )
 
 func readHooks(t *testing.T, home string) map[string]any {
@@ -60,7 +62,10 @@ func TestEnsureHooksCreatesHooksJSON(t *testing.T) {
 	if got := hookCommands(t, settings, "PreToolUse"); len(got) != 1 || got[0] != "moomux hook codex clear" {
 		t.Fatalf("PreToolUse hooks = %v", got)
 	}
-	if got := hookCommands(t, settings, "UserPromptSubmit"); len(got) != 1 || got[0] != "moomux hook codex clear" {
+	if got := hookCommands(t, settings, "Stop"); len(got) != 1 || got[0] != mail.HookCommand("codex") {
+		t.Fatalf("Stop hooks = %v", got)
+	}
+	if got := hookCommands(t, settings, "UserPromptSubmit"); len(got) != 2 || got[0] != "moomux hook codex clear" || got[1] != mail.HookCommand("codex") {
 		t.Fatalf("UserPromptSubmit hooks = %v", got)
 	}
 }
@@ -186,7 +191,7 @@ func TestEnsureHooksReportsChangedWhenANewEventIsAdded(t *testing.T) {
 		t.Fatal("expected changed=true when UserPromptSubmit is newly added to an already-partially-installed file")
 	}
 	settings := readHooks(t, home)
-	if got := hookCommands(t, settings, "UserPromptSubmit"); len(got) != 1 || got[0] != "moomux hook codex clear" {
+	if got := hookCommands(t, settings, "UserPromptSubmit"); len(got) != 2 || got[0] != "moomux hook codex clear" || got[1] != mail.HookCommand("codex") {
 		t.Fatalf("UserPromptSubmit hooks = %v", got)
 	}
 }

@@ -189,6 +189,8 @@ func TestCodexRenderedAnswer(t *testing.T) {
 		{"remote link", "See [the open change](https://example.test/review) for the result.", "See the open change\n  (https://example.test/review) for the result.", true},
 		{"wrong link", answer, strings.Replace(shown, "why.htm", "old.htm", 1), false},
 		{"hidden destination", answer, "Compare the two previews before choosing a view.", false},
+		{"file link by name", "Created [notes.txt](/work/sample/notes.txt) as you asked.", "Created notes.txt as you asked.", true},
+		{"file link by another name", "Created [the notes](/work/sample/notes.txt) as you asked.", "Created the notes as you asked.", false},
 		{"inline formatting", "The **Mac** app is on `0.8.8` and the *current* core accepts one reply.", "The Mac app is on 0.8.8 and the current core\n  accepts one reply.", true},
 		{"emphasis", "The next file is _ready_ to send. Read **both files**.", "The next file is ready to send. Read both\n  files.", true},
 		{"literal underscores", "Open the first_file_name in the editor.", "Open the firstfilename in the editor.", false},
@@ -283,5 +285,36 @@ func TestCodexStatusID(t *testing.T) {
 	}
 	if codexStatusID("  Previous text\n"+header+tabs+"› Session: "+id+footer) != id {
 		t.Error("missed the selected Session field")
+	}
+}
+
+func TestCodexInputWithBlankRows(t *testing.T) {
+	const rule = "─────────────────────"
+	items := []Item{{Role: "user", Text: "Run the check in the foreground, then say DONE."}, {Role: "assistant", Text: "DONE"}}
+	screen := func(prompt string) string {
+		return "› " + prompt + "\n\n▸ Worked for 29s • 8:02 PM\n\n• DONE\n\n\n" + rule + "\n›\n\n\n" + rule + "\n  model · folder"
+	}
+	match := func(s string) bool {
+		return CodexSelection{Screen: s, CursorY: strings.Count(s[:strings.LastIndex(s, "›")], "\n")}.matches(items, "", false)
+	}
+	if !match(screen(items[0].Text)) {
+		t.Error("blank rows in the input hid the conversation")
+	}
+	if match(screen("Run another check in the background.")) {
+		t.Error("matched another conversation")
+	}
+}
+
+func TestCodexPromptBrokenInsideAPath(t *testing.T) {
+	const rule = "─────────────────────"
+	items := []Item{{Role: "user", Text: "Run /sample/folder/tool and\n\nreport the result."}}
+	match := func(prompt string) bool { return matchesBoxedInput(items, "› "+prompt+"\n\n"+rule+"\n›\n"+rule) }
+	if !match("Run /sample/\n  folder/tool and\n\n  report the result.") {
+		t.Error("a path broken across rows hid the conversation")
+	}
+	for _, other := range []string{"Run /sample/ folder/tool and\n  report the result.", "Run /sample/\n  folder/tool and\n  report", "Run /sample/\n  folder/tool and\n  report the result. Twice."} {
+		if match(other) {
+			t.Errorf("matched %q", other)
+		}
 	}
 }
