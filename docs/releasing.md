@@ -11,8 +11,15 @@ merge to main → Test workflow → Deploy workflow → tag vX.Y.Z → Release w
 2. When `Test` finishes green, `Deploy` runs `scripts/next_version.sh`, pushes
    the tag, and dispatches `Release` for it. The dispatch is explicit because a
    tag pushed with the default `GITHUB_TOKEN` does not start other workflows.
-3. `Release` builds, signs and publishes with goreleaser, and updates the
-   Homebrew tap.
+3. `Release` builds, signs and publishes with GoReleaser. After attestation,
+   `scripts/homebrew_formula.py` fills in `packaging/moomux.rb.tmpl` with the
+   tag and four archive hashes from `dist/checksums.txt`. The workflow updates
+   `Formula/moomux.rb` in `erickgnclvs/homebrew-moomux` with the tap token.
+
+We keep a formula because `brew services` uses its service definition and
+the built-in updater recognizes installs in the Homebrew Cellar. To check
+the release config and formula locally, run `goreleaser check` and
+`bash scripts/homebrew_formula_test.sh`.
 
 ## Version rules
 
@@ -39,8 +46,12 @@ The tag push starts `Release` through its `push: tags` trigger.
 
 ## Re-run a release that failed
 
-A failed `Release` leaves the tag in place. Deploy does not retry it, because
-HEAD is already tagged. Dispatch `Release` again for the same tag:
+A failed `Release` leaves the tag in place. If the tag has no GitHub release,
+re-running `Deploy` for that commit dispatches `Release` again. If the release
+already exists and the tap update failed, re-run the failed `Release` job.
+This keeps the workflow and packaging scripts from the same revision.
+
+To dispatch the current workflow for a tag that includes the formula generator:
 
 ```bash
 gh workflow run release.yml --ref main -f tag=vX.Y.Z
@@ -85,7 +96,7 @@ signature stays the same.
 
 The manual `macos-cli-icon.yml` workflow builds an Apple Silicon `.app` around
 the Go CLI and signs it with the existing CLI release certificate. The icon
-comes from `moomux-tauri/src-tauri/icons/icon.icns`. The release workflow uses
+comes from `packaging/macos-cli/icon.icns`. The release workflow uses
 the same packaging script for both macOS architectures. Homebrew links
 `moomux` to the executable inside the bundle. The macOS tarballs also retain
 the standalone `moomux` for direct downloads. Running the manual workflow
