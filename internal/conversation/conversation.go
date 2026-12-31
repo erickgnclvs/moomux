@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -340,11 +341,28 @@ func OpenCodeFolder(id string) string {
 
 // CodexFolder is the directory Codex thread id started in, or "".
 func CodexFolder(id string) string {
+	return codexFolder(id, id)
+}
+
+// CodexRolloutFolder checks the metadata of the segment held by the live writer.
+func CodexRolloutFolder(path string) string {
+	key := CodexRolloutKey(path)
+	id, _, segmented := strings.Cut(key, "_")
+	if !segmented {
+		return CodexFolder(id)
+	}
+	return codexFolder(id, key)
+}
+
+func codexFolder(id, key string) string {
+	if id == "" {
+		return ""
+	}
 	home, err := CodexHome()
 	if err != nil {
 		return ""
 	}
-	paths, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	paths, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+key+".jsonl"))
 	if len(paths) != 1 || CodexRolloutID(paths[0]) != id {
 		return ""
 	}
@@ -403,16 +421,24 @@ func isMissingColumn(err error) bool {
 	return errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "no such column")
 }
 
-// CodexRolloutID extracts the thread suffix shared by a rollout and its
-// writer lock. Callers still check the full UUID and session metadata.
-func CodexRolloutID(path string) string {
-	const idLength = 36
-	name, ok := strings.CutSuffix(filepath.Base(path), ".jsonl")
-	start := len(name) - idLength
-	if !ok || start <= len("rollout-") || !strings.HasPrefix(name, "rollout-") || name[start-1] != '-' {
+const rolloutUUID = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
+
+var rolloutName = regexp.MustCompile(`^rollout-.+-(` + rolloutUUID + `(?:_` + rolloutUUID + `)?)\.jsonl$`)
+
+// CodexRolloutKey includes the optional segment UUID. Older segments can
+// coexist with the live one and must never supply its messages.
+func CodexRolloutKey(path string) string {
+	match := rolloutName.FindStringSubmatch(filepath.Base(path))
+	if match == nil {
 		return ""
 	}
-	return name[start:]
+	return match[1]
+}
+
+// CodexRolloutID is the thread ID used by the writer lock and session metadata.
+func CodexRolloutID(path string) string {
+	id, _, _ := strings.Cut(CodexRolloutKey(path), "_")
+	return id
 }
 
 // CodexHome locates both the daemon's process record and its session files.

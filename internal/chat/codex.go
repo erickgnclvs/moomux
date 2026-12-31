@@ -70,12 +70,21 @@ func (read CodexRead) messages(cwd string, candidates map[string]string, selecti
 		return CodexPage{}, errUnverified
 	}
 	pattern := "*/*/*/rollout-*.jsonl"
-	for id := range candidates {
+	keys := make(map[string]string, len(candidates))
+	for id, live := range candidates {
 		if !codexUUID.MatchString(id) {
 			return CodexPage{}, errUnverified
 		}
+		key := id
+		if live != "" {
+			key = conversation.CodexRolloutKey(live)
+			if key == "" {
+				return CodexPage{}, errUnverified
+			}
+		}
+		keys[key] = id
 		if len(candidates) == 1 {
-			pattern = "*/*/*/rollout-*-" + id + ".jsonl"
+			pattern = "*/*/*/rollout-*-" + key + ".jsonl"
 		}
 	}
 	expected, err := os.Stat(cwd)
@@ -97,8 +106,8 @@ func (read CodexRead) messages(cwd string, candidates map[string]string, selecti
 	}
 	names := make(map[string]string)
 	for _, path := range paths {
-		id := conversation.CodexRolloutID(path)
-		if _, ok := candidates[id]; !ok {
+		id, ok := keys[conversation.CodexRolloutKey(path)]
+		if !ok {
 			continue
 		}
 		if names[id] != "" {

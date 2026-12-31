@@ -63,7 +63,8 @@ func (c *Client) codexPane(session string, foreground func(string) string, looku
 		return CodexPane{}
 	}
 	pane := lookup(pid)
-	if len(pane.Daemon) > 0 {
+	// A fresh client may show the welcome screen before it has any writers.
+	if len(pane.Daemon) > 0 || pane.DaemonPID > 1 {
 		// Read the cursor, width and text together from the marked pane.
 		// A hidden cursor cannot identify an input box.
 		capture, err := c.runAgentPane(session,
