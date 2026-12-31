@@ -113,6 +113,29 @@ func codexStatusID(screen string) string {
 	return id
 }
 
+var codexWelcomeHeader = regexp.MustCompile(`^  >_ OpenAI Codex \(v[0-9]+\.[0-9]+\.[0-9]+\)$`)
+
+// CodexWelcome recognizes the untouched local start screen. A blank pane,
+// a draft, or a header above any conversation history is inconclusive.
+func CodexWelcome(screen string, cursorY int) bool {
+	history, input := CodexInputBox(screen, cursorY)
+	if len(input) == 0 || input[0] != "›" || len(history) < 7 ||
+		history[0] != "" || !codexWelcomeHeader.MatchString(history[1]) ||
+		!(strings.HasPrefix(history[2], "     ~/") || strings.HasPrefix(history[2], "     /")) ||
+		!strings.HasPrefix(history[3], "  permissions: ") ||
+		history[len(history)-2] != "  Local  ⌃x b cycle" || history[len(history)-1] != "" {
+		return false
+	}
+	for _, rows := range [][]string{history[4 : len(history)-2], input[1:]} {
+		for _, row := range rows {
+			if row != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // codexComposer is the first row of the input around the cursor and the row
 // after its last. blank says that empty rows belong to it.
 func codexComposer(lines []string, cursorY int, blank bool) (start, end int) {

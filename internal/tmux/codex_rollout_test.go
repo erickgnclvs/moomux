@@ -171,6 +171,10 @@ func TestCodexCapturesSameJob(t *testing.T) {
 		capture:                                                      "4 48\nmarked",
 	}}
 	c := &Client{Runner: f}
+	empty := c.codexPane("work", func(string) string { return "600" }, func(string) CodexPane { return CodexPane{DaemonPID: 42} })
+	if empty.Screen != "marked" || empty.ClientPID != "600" {
+		t.Fatal("missing capture before first rollout")
+	}
 	for _, changed := range []bool{false, true} {
 		f.calls = nil
 		foreground := func(string) string {
@@ -187,6 +191,21 @@ func TestCodexCapturesSameJob(t *testing.T) {
 		}
 		if !changed && (got.Screen != "marked" || got.CursorY != 4 || got.Columns != 48 || got.ClientPID != "600") {
 			t.Fatal("missed the marked pane")
+		}
+	}
+}
+
+func TestCodexSegmentWriterLock(t *testing.T) {
+	const thread = "019a1234-0000-7000-8000-000000000111"
+	const segment = "019a1234-0000-7000-8000-000000000222"
+	const path = "/sessions/rollout-example-" + thread + "_" + segment + ".jsonl"
+	client := codexProcess{peers: []string{"peer"}}
+	for _, id := range []string{thread, segment} {
+		server := codexFiles("codex", []string{path, "/thread-writer-locks/" + id + ".lock"})
+		server.sockets = []string{"peer"}
+		got := client.daemonWriters(server, "/")
+		if (len(got) == 1) != (id == thread) {
+			t.Errorf("lock %s matched %v", id, got)
 		}
 	}
 }

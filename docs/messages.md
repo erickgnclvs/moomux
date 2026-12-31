@@ -119,12 +119,16 @@ of every session in its list, not only those in the thread's own folder:
 
 - A pane rules itself out if its session is parked, it runs something other than
   Codex, its Codex doesn't have the thread loaded, or its screen matches another
-  thread.
+  thread. An untouched local Codex welcome screen with an empty input box also
+  rules out that pane. It cannot identify a sender.
+- When Codex splits a thread across transcript files, moomux compares the screen
+  with the segment the live writer holds. The thread ID still has to match the
+  writer lock and the file's metadata.
 - If two sessions show the thread, every key for it is refused.
 - If any pane can't be settled, every key for that thread is refused, also when
-  another pane does match. That happens while a Codex on the same server has no
-  prompt yet, asks a question, or shows a screen that moomux can't match, as can
-  happen in the middle of a turn. The refusal names the sessions in the way.
+  another pane does match. That happens if Codex asks a question or shows an
+  unrecognized screen, including a partial redraw or a draft before the first
+  prompt. The refusal names the sessions in the way.
 
 So one Codex session can hold up `moomux msg` in all the others that share its
 server. A Codex outside moomux, or in a pane you split off yourself, isn't seen.

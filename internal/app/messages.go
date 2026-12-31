@@ -189,7 +189,12 @@ func codexPaneShows(s session.Session, pane tmux.CodexPane, id string) (codexser
 	none := codexserver.Target{}
 	if pane.Rollout != "" {
 		// An embedded Codex. If it has id open too, id has two panes.
-		return none, conversation.CodexRolloutID(pane.Rollout) != id
+		other := conversation.CodexRolloutID(pane.Rollout)
+		return none, other != "" && other != id
+	}
+	// A pristine welcome screen can exclude this pane, never identify a sender.
+	if pane.ClientPID != "" && pane.DaemonPID > 1 && chat.CodexWelcome(pane.Screen, pane.CursorY) {
+		return none, true
 	}
 	if pane.DaemonPID <= 1 || len(pane.Daemon) == 0 {
 		return none, false
@@ -335,9 +340,14 @@ func (a *App) codexThread(s session.Session) (codexserver.Target, bool) {
 // if the thread asked about, must, couldn't be compared.
 func codexOnScreen(s session.Session, pane tmux.CodexPane, must string) (codexserver.Target, bool) {
 	var target codexserver.Target
+	seen := make(map[string]bool)
 	for _, file := range pane.Daemon {
 		id := conversation.CodexRolloutID(file)
-		folder := conversation.CodexFolder(id)
+		if seen[id] {
+			return codexserver.Target{}, false
+		}
+		seen[id] = true
+		folder := conversation.CodexRolloutFolder(file)
 		page, err := chat.CodexRead{SessionID: s.ID}.DaemonMessages([]string{file}, folder,
 			chat.CodexSelection{Screen: pane.Screen, CursorY: pane.CursorY, Columns: pane.Columns})
 		if err != nil || page.Thread == "" {

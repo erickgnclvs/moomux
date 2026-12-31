@@ -498,6 +498,22 @@ func TestCodexPaneShows(t *testing.T) {
 	check("nothing could be read", tmux.CodexPane{}, "", false)
 	check("embedded, another thread", tmux.CodexPane{Rollout: otherFile}, "", true)
 	check("embedded, the same thread", tmux.CodexPane{Rollout: oursFile}, "", false)
+	check("unknown embedded filename", tmux.CodexPane{Rollout: "rollout-unknown.jsonl"}, "", false)
+	// A later segment shares its thread ID and writer lock with the original.
+	const segment = "11111111-2222-4333-8444-777777777777"
+	check("embedded, same thread in a later segment", tmux.CodexPane{Rollout: strings.TrimSuffix(oursFile, ".jsonl") + "_" + segment + ".jsonl"}, "", false)
+	live := strings.TrimSuffix(otherFile, ".jsonl") + "_" + segment + ".jsonl"
+	data, err := os.ReadFile(otherFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fresh = "Which files changed in this new turn?"
+	if err := os.WriteFile(live, []byte(strings.Replace(string(data), askOther, fresh, 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("active segment", pane(fresh, oursFile, live), other, true)
+	check("stale original history", pane(askOther, oursFile, live), "", false)
+	check("two writers for one thread", pane(fresh, oursFile, otherFile, live), "", false)
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
@@ -519,5 +535,30 @@ func TestCodexShowsFailsClosed(t *testing.T) {
 	tm.failWithOutput = nil
 	if _, ok := a.codexShows(s, "x"); ok {
 		t.Error("a live pane whose process can't be read counted as showing no thread")
+	}
+}
+
+func TestMailCodexWelcome(t *testing.T) {
+	const screen = "\n  >_ OpenAI Codex (v0.180.0)\n     ~/sample\n  permissions: default\n\n\n  Local  ⌃x b cycle\n\n────────────\n›\n\n────────────\n  status\n"
+	for _, tc := range []struct {
+		name, text string
+		cursor     int
+		want       bool
+	}{
+		{"new conversation", screen, 10, true},
+		{"hidden cursor", screen, -1, false},
+		{"draft", strings.Replace(screen, "›", "› draft", 1), 10, false},
+		{"history", strings.Replace(screen, "\n\n\n", "\n› old conversation\n\n", 1), 10, false},
+		{"missing heading", strings.Replace(screen, "OpenAI Codex", "other", 1), 10, false},
+		{"missing mode", strings.Replace(screen, "Local  ⌃x b cycle", "", 1), 10, false},
+		{"partial screen", "›\n", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pane := tmux.CodexPane{ClientPID: "9", DaemonPID: 2, Screen: tc.text, CursorY: tc.cursor}
+			got, ok := codexPaneShows(session.Session{}, pane, "thread")
+			if ok != tc.want || got.Thread != "" {
+				t.Errorf("thread %q, ruled out %t, want %t", got.Thread, ok, tc.want)
+			}
+		})
 	}
 }
